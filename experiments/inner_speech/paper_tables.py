@@ -1,4 +1,5 @@
-"""Rebuild the paired-effect table (tab:effect) and the appendix longtable (Table A1) from runs/.
+"""Rebuild the paired-effect table (tab:effect), the matched-size channel contrasts (tab:channelpairs) and the
+appendix longtable (Table A1) from runs/.
 
     python experiments/inner_speech/paper_tables.py --runs runs --out-dir tables
 """
@@ -26,6 +27,12 @@ ARM_LABELS = {
     "reciprocal": "reciprocal",
 }
 FINETUNE_FRACTIONS = (0.25, 0.5, 1.0)
+CHANNEL_CONTRASTS = (
+    ("Left motor strip", "left_primary_strip", 3),
+    ("Right motor strip", "right_primary_strip", 3),
+    ("Left sensorimotor", "left_sensorimotor", 9),
+    ("Right sensorimotor", "right_sensorimotor", 9),
+)
 HEADER_ROW = (r"\textbf{Window} & \textbf{Model} & \textbf{Arm} & \textbf{Frac.} & \textbf{Mean [95\% CI]} & $p$ & "
               r"$\tilde{p}$ & $n_{>0.25}$ & $\theta$ & $n_{>\theta}$ \\")
 APPENDIX_HEAD = "\n".join([
@@ -68,7 +75,7 @@ def paired_effect(a: pd.Series, b: pd.Series) -> tuple[float, float, float, floa
 
 
 def signed(value: float) -> str:
-    text = f"{value:+.1f}"
+    text = f"{value:+.1f}".replace("-0.0", "+0.0")
     return "$-$" + text[1:] if text.startswith("-") else text
 
 
@@ -94,6 +101,18 @@ def effect_rows(within: pd.DataFrame, finetune: pd.DataFrame) -> list[str]:
             for model in MODELS
         ]
     return [" & ".join([label, *cells]) + r" \\" for label, cells in rows.items()]
+
+
+def channel_rows(channels: pd.DataFrame) -> list[str]:
+    """Overt-only accuracy of each anatomical electrode set minus the mean of the random draws of equal size,
+    paired by participant, with the number of participants in which the anatomical set is higher."""
+    overt = channels[channels.arm == "source_only"].groupby(["subject", "condition"]).accuracy.mean().unstack()
+    rows = []
+    for label, condition, size in CHANNEL_CONTRASTS:
+        random = overt.filter(regex=rf"^random_{size}_").mean(axis=1)
+        higher = int((overt[condition] > random + 1e-12).sum())
+        rows.append(rf"{label} $-$ random ({size}) & {effect_cell(overt[condition], random)} & {higher} \\")
+    return rows
 
 
 def appendix_table(summary: pd.DataFrame) -> str:
@@ -124,6 +143,7 @@ def main(argv: list[str] | None = None) -> None:
     (out / "supp_within.tex").write_text(appendix_table(pd.read_csv(runs / "honest_transfer" / "summary.csv")))
     rows = effect_rows(load_runs(runs / "honest_transfer"), load_runs(runs / "finetune"))
     (out / "effect_rows.tex").write_text("\n".join(rows) + "\n")
+    (out / "channel_rows.tex").write_text("\n".join(channel_rows(load_runs(runs / "overt_channels"))) + "\n")
 
 
 if __name__ == "__main__":

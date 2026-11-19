@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from experiments.inner_speech.paper_tables import (
     appendix_table,
+    channel_rows,
     effect_rows,
     load_runs,
     main,
@@ -87,9 +88,40 @@ def test_appendix_table_orders_and_labels_cells():
     assert body[0].split(" & ")[3] == ""
 
 
+def _channel_runs(accuracy):
+    return pd.DataFrame([
+        dict(subject=subject, window="action", model="EEGNet", seed=seed, condition=condition, arm=arm,
+             train_fraction=1.0, accuracy=value + offset)
+        for subject, offset in (("sub-01", 0.00), ("sub-02", 0.02), ("sub-03", 0.04))
+        for seed in (0, 1)
+        for arm in ("source_only", "target_only")
+        for condition, value in accuracy.items()
+    ])
+
+
+def test_channel_rows_pair_each_anatomical_set_with_the_mean_of_equal_size_random_draws():
+    runs = _channel_runs({
+        "left_primary_strip": 0.30, "right_primary_strip": 0.28, "random_3_0": 0.27, "random_3_1": 0.29,
+        "left_sensorimotor": 0.31, "right_sensorimotor": 0.35, "random_9_0": 0.33, "random_9_1": 0.35,
+    })
+    rows = channel_rows(runs)
+    assert [row.split(" & ")[0] for row in rows] == [
+        r"Left motor strip $-$ random (3)", r"Right motor strip $-$ random (3)",
+        r"Left sensorimotor $-$ random (9)", r"Right sensorimotor $-$ random (9)"]
+    assert [row.split(" & ")[1].split(" ")[0] for row in rows] == ["+2.0", "+0.0", "$-$3.0", "+1.0"]
+    assert all(row.endswith(r" \\") for row in rows)
+
+
+def test_channel_rows_use_the_overt_arm_only():
+    runs = _channel_runs({"left_primary_strip": 0.30, "right_primary_strip": 0.30, "random_3_0": 0.30,
+                          "left_sensorimotor": 0.30, "right_sensorimotor": 0.30, "random_9_0": 0.30})
+    runs.loc[(runs.arm == "target_only") & (runs.condition == "left_primary_strip"), "accuracy"] += 0.5
+    assert channel_rows(runs)[0].split(" & ")[1].startswith("+0.0")
+
+
 def test_committed_tables_regenerate_from_runs(tmp_path):
     main(["--runs", str(ROOT / "runs"), "--out-dir", str(tmp_path)])
-    for name in ("supp_within.tex", "effect_rows.tex"):
+    for name in ("supp_within.tex", "effect_rows.tex", "channel_rows.tex"):
         assert (tmp_path / name).read_text() == (ROOT / "tables" / name).read_text()
 
 
