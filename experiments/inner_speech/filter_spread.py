@@ -1,4 +1,5 @@
-"""How much of a filtered epoch comes from its neighbours' recording, and whether neighbours share a class.
+"""How much of a filtered epoch comes from its neighbours' recording, how much of the action window comes
+from the cue interval of the same trial, and whether neighbours share a class.
 
 The no-ICA rebuild (raw_epochs.py) band-passes the continuous recording with a zero-phase FIR whose
 impulse response is longer than the gap between epochs. The in-band activity of one trial is its window of
@@ -23,6 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from experiments.inner_speech.raw_epochs import BAND_HZ, NOTCH_HZ, REFERENCE, TMAX, TMIN
 
 CHANNELS = ("A1", "B1", "C1", "D1", "A19", "C21", "D15", "B10")
+CUE_S = (0.0, 0.5)
+ACTION_PARTS_S = {"0.5-3.0 s": (0.5, 3.0), "0.5-1.0 s": (0.5, 1.0), "1.0-3.0 s": (1.0, 3.0)}
 
 
 def _window(signal: np.ndarray, onset: int, lo: int, hi: int) -> np.ndarray:
@@ -44,6 +47,22 @@ def neighbour_share(x: np.ndarray, onsets: np.ndarray, lo: int, hi: int, filt, t
         for j in (k - 1, k + 1):
             shares.append(np.linalg.norm(_window(from_k, onsets[j], lo, hi))
                           / np.linalg.norm(_window(filtered, onsets[j], lo, hi)))
+    return np.array(shares)
+
+
+def within_trial_share(x: np.ndarray, onsets: np.ndarray, source, target, filt, trials) -> np.ndarray:
+    """Norm of the part of each trial's mean-removed `target` window that comes from the in-band activity
+    of its own `source` window, relative to the full filtered norm of that target window; one value per
+    trial in `trials`. `source` and `target` are (start, stop) in samples from the trial onset."""
+    if max(source[0], target[0]) < min(source[1], target[1]):
+        raise ValueError("source and target windows overlap")
+    filtered = filt(x)
+    shares = []
+    for k in trials:
+        alone = np.zeros_like(filtered)
+        alone[:, onsets[k] + source[0]: onsets[k] + source[1]] = filtered[:, onsets[k] + source[0]: onsets[k] + source[1]]
+        shares.append(np.linalg.norm(_window(filt(alone), onsets[k], *target))
+                      / np.linalg.norm(_window(filtered, onsets[k], *target)))
     return np.array(shares)
 
 
@@ -92,6 +111,10 @@ def main():
     print(f"band-pass taps {taps} (half-span {taps / 2 / sfreq:.2f} s); "
           f"gap between epochs {gaps.min():.2f}-{np.median(gaps):.2f} s (min-median)")
     print(f"neighbour share of epoch norm: median {np.median(shares):.5f}, max {shares.max():.5f}")
+    cue = tuple(int(second * sfreq) for second in CUE_S)
+    for label, part in ACTION_PARTS_S.items():
+        within = within_trial_share(raw.get_data(), onsets, cue, tuple(int(second * sfreq) for second in part), filt, trials)
+        print(f"cue-interval share of the action window {label}: median {np.median(within):.5f}, max {within.max():.5f}")
 
     files = sorted(glob.glob(str(root / "derivatives" / "sub-*" / "ses-*" / "*_events.dat")))
     rates = [same_class_rate(np.load(f, allow_pickle=True)) for f in files]
