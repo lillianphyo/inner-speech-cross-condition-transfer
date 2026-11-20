@@ -19,6 +19,7 @@ from experiments.inner_speech.paper_tables import (
     effect_rows,
     holm,
     mmd_rows,
+    mmd_tests,
     reciprocal_rows,
     schedule_rows,
     schedule_tests,
@@ -132,7 +133,7 @@ def test_channel_rows_use_the_overt_arm_only():
 def test_committed_tables_regenerate_from_runs(tmp_path):
     main(["--runs", str(ROOT / "runs"), "--out-dir", str(tmp_path)])
     names = ("supp_within.tex", "effect_rows.tex", "channel_rows.tex", "schedule_rows.tex", "schedule_effect_rows.tex",
-             "reciprocal_rows.tex", "control_rows.tex", "mmd_rows.tex", "schedule_tests.txt")
+             "reciprocal_rows.tex", "control_rows.tex", "mmd_rows.tex", "schedule_tests.txt", "mmd_tests.txt")
     for name in names:
         assert (tmp_path / name).read_text() == (ROOT / "tables" / name).read_text()
 
@@ -223,3 +224,15 @@ def test_schedule_tests_report_one_line_per_comparison_with_corrected_p():
     assert len(lines) == 16
     assert lines[0].startswith("inner-only | Low rate | 25% | EEGNet | positive 3/3 | p ")
     assert all(" | holm " in line for line in lines)
+
+
+def test_mmd_tests_compare_each_weight_with_its_control_and_with_plain_transfer():
+    log = dict(mmd2_train_end=0.04, mmd2_train_null_end=0.01, mmd2_heldout_end=0.07, mmd2_heldout_null_end=0.04)
+    reference = _arm_runs({"transfer": 0.25}, extra=log)
+    weighted = {"10.0": _arm_runs({"mmd": 0.26, "shuffle_mmd": 0.25}, extra=dict(log, mmd2_train_end=0.02))}
+    lines = mmd_tests(reference, weighted)
+    assert len(lines) == 2
+    assert lines[0].startswith("EEGNet | 10.0 | vs shuffled +1.0 [")
+    assert "| vs transfer +1.0 [" in lines[0]
+    assert "| train lower 3/3 | heldout lower 0/3" in lines[0]
+    assert " holm " in lines[0]

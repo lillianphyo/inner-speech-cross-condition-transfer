@@ -249,6 +249,27 @@ def appendix_table(summary: pd.DataFrame) -> str:
     return "\n".join(lines) + "\n"
 
 
+def mmd_tests(reference: pd.DataFrame, weighted: dict[str, pd.DataFrame]) -> list[str]:
+    """Per network and penalty weight: paired difference of the MMD arm from its shuffled control (one-sided
+    Wilcoxon, Holm over all cells) and from plain transfer, and the number of participants whose MMD^2 of the
+    selected model is lower than under plain transfer on the training and on the held-out sets."""
+    cells = []
+    for model in [model for model in MODELS if model in set(reference.model)]:
+        plain = reference[(reference.model == model) & (reference.arm == "transfer")].groupby("subject").mean(numeric_only=True)
+        for weight, runs in weighted.items():
+            penalised = runs[(runs.model == model) & (runs.arm == "mmd")].groupby("subject").mean(numeric_only=True)
+            control = per_participant(runs, model, "shuffle_mmd")
+            diff = penalised.accuracy - control
+            p_value = stats.wilcoxon(diff, alternative="greater").pvalue if (diff != 0).any() else 1.0
+            versus = {name: paired_effect(penalised.accuracy, other) for name, other in (("shuffled", control), ("transfer", plain.accuracy))}
+            lower = {pair: int((penalised[f"mmd2_{pair}_end"] < plain[f"mmd2_{pair}_end"]).sum()) for pair in ("train", "heldout")}
+            text = " | ".join(f"vs {name} {signed(mean)} [{signed(low)}, {signed(high)}]" for name, (mean, low, high, _) in versus.items())
+            cells.append((f"{model} | {weight} | {text} | train lower {lower['train']}/{len(plain)} | "
+                          f"heldout lower {lower['heldout']}/{len(plain)}", p_value))
+    return [f"{name} | p {p_value:.3f} | holm {corrected:.3f}"
+            for (name, p_value), corrected in zip(cells, holm([p for _, p in cells]))]
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs", default="runs")
@@ -276,6 +297,7 @@ def main(argv: list[str] | None = None) -> None:
                 for path in sorted(revision.glob("mmd_l*"), key=lambda path: float(path.name.removeprefix("mmd_l")))}
     write("control_rows.tex", control_rows(combined, weighted["0.1"]))
     write("mmd_rows.tex", mmd_rows(load_runs(revision / "mmd_reference"), weighted))
+    (out / "mmd_tests.txt").write_text("\n".join(mmd_tests(load_runs(revision / "mmd_reference"), weighted)) + "\n")
 
 
 if __name__ == "__main__":

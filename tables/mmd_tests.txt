@@ -1,0 +1,10 @@
+EEGNet | 0.01 | vs shuffled +0.4 [$-$3.2, +3.9] | vs transfer +0.9 [$-$0.6, +2.5] | train lower 7/10 | heldout lower 4/10 | p 0.423 | holm 1.000
+EEGNet | 0.1 | vs shuffled +0.1 [$-$4.3, +4.5] | vs transfer +1.0 [$-$1.2, +3.2] | train lower 7/10 | heldout lower 5/10 | p 0.461 | holm 1.000
+EEGNet | 1.0 | vs shuffled $-$0.1 [$-$3.4, +3.3] | vs transfer +0.1 [$-$2.3, +2.4] | train lower 8/10 | heldout lower 5/10 | p 0.567 | holm 1.000
+EEGNet | 10.0 | vs shuffled +0.4 [$-$2.2, +3.1] | vs transfer +0.7 [$-$1.7, +3.2] | train lower 9/10 | heldout lower 8/10 | p 0.312 | holm 1.000
+EEGNet | 100.0 | vs shuffled +1.7 [+0.1, +3.3] | vs transfer +1.1 [$-$1.8, +3.9] | train lower 9/10 | heldout lower 9/10 | p 0.014 | holm 0.140
+ShallowConvNet | 0.01 | vs shuffled +1.0 [$-$2.6, +4.6] | vs transfer $-$0.8 [$-$3.5, +1.9] | train lower 2/10 | heldout lower 2/10 | p 0.348 | holm 1.000
+ShallowConvNet | 0.1 | vs shuffled +2.1 [$-$1.7, +6.0] | vs transfer $-$0.7 [$-$3.4, +2.1] | train lower 2/10 | heldout lower 2/10 | p 0.161 | holm 1.000
+ShallowConvNet | 1.0 | vs shuffled +0.1 [$-$2.6, +2.8] | vs transfer $-$1.2 [$-$4.0, +1.6] | train lower 7/10 | heldout lower 6/10 | p 0.500 | holm 1.000
+ShallowConvNet | 10.0 | vs shuffled $-$2.0 [$-$5.6, +1.6] | vs transfer +0.2 [$-$2.3, +2.6] | train lower 4/10 | heldout lower 5/10 | p 0.968 | holm 1.000
+ShallowConvNet | 100.0 | vs shuffled +1.7 [$-$0.1, +3.5] | vs transfer +0.8 [$-$1.2, +2.7] | train lower 3/10 | heldout lower 6/10 | p 0.046 | holm 0.418
