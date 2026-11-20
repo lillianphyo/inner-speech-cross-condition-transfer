@@ -1,4 +1,5 @@
-"""Rebuild the paired-effect table (tab:effect), the matched-size channel contrasts (tab:channelpairs) and the
+"""Rebuild the paired-effect table (tab:effect), the matched-size channel contrasts (tab:channelpairs), the
+revision tables (fine-tuning schedules, reciprocal on identical trials, shuffled controls, MMD weights) and the
 appendix longtable (Table A1) from runs/.
 
     python experiments/inner_speech/paper_tables.py --runs runs --out-dir tables
@@ -27,6 +28,8 @@ ARM_LABELS = {
     "reciprocal": "reciprocal",
 }
 FINETUNE_FRACTIONS = (0.25, 0.5, 1.0)
+SCHEDULES = {"Low rate": "lowlr", "Frozen": "frozen"}
+REVISION_SEEDS = (0, 1, 2)
 CHANNEL_CONTRASTS = (
     ("Left motor strip", "left_primary_strip", 3),
     ("Right motor strip", "right_primary_strip", 3),
@@ -74,6 +77,16 @@ def paired_effect(a: pd.Series, b: pd.Series) -> tuple[float, float, float, floa
     return diff.mean(), diff.mean() - half, diff.mean() + half, mde
 
 
+def accuracy_cell(values: pd.Series) -> str:
+    """Mean over participants with its 95% t-interval."""
+    half = stats.t.ppf(0.975, len(values) - 1) * values.std(ddof=1) / np.sqrt(len(values))
+    return f"{values.mean():.3f} [{values.mean() - half:.3f}, {values.mean() + half:.3f}]"
+
+
+def percent(fraction: float) -> str:
+    return f"{fraction:.0%}".replace("%", r"\%")
+
+
 def signed(value: float) -> str:
     text = f"{value:+.1f}".replace("-0.0", "+0.0")
     return "$-$" + text[1:] if text.startswith("-") else text
@@ -105,13 +118,116 @@ def effect_rows(within: pd.DataFrame, finetune: pd.DataFrame) -> list[str]:
 
 def channel_rows(channels: pd.DataFrame) -> list[str]:
     """Overt-only accuracy of each anatomical electrode set minus the mean of the random draws of equal size,
-    paired by participant, with the number of participants in which the anatomical set is higher."""
+    paired by participant, with the number of participants in which the anatomical set is higher and the
+    number of random draws whose mean over participants lies below that of the anatomical set."""
     overt = channels[channels.arm == "source_only"].groupby(["subject", "condition"]).accuracy.mean().unstack()
     rows = []
     for label, condition, size in CHANNEL_CONTRASTS:
-        random = overt.filter(regex=rf"^random_{size}_").mean(axis=1)
+        draws = overt.filter(regex=rf"^random_{size}_")
+        random = draws.mean(axis=1)
         higher = int((overt[condition] > random + 1e-12).sum())
-        rows.append(rf"{label} $-$ random ({size}) & {effect_cell(overt[condition], random)} & {higher} \\")
+        below = int((draws.mean() < overt[condition].mean() - 1e-12).sum())
+        rows.append(rf"{label} $-$ random ({size}) & {effect_cell(overt[condition], random)} & {higher} & "
+                    rf"{below} of {draws.shape[1]} \\")
+    return rows
+
+
+def schedule_rows(schedule: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Accuracy of each fine-tuning schedule and of its permuted-pre-training control, and the paired
+    differences of each schedule against training from scratch and against its control, per fraction."""
+    models = [model for model in MODELS if model in set(schedule.model)]
+    accuracy, effects = [], []
+    for fraction in sorted(schedule.train_fraction.unique()):
+        for index, (label, suffix) in enumerate(SCHEDULES.items()):
+            tuned = {model: per_participant(schedule, model, f"finetune_{suffix}", fraction) for model in models}
+            control = {model: per_participant(schedule, model, f"shuffle_finetune_{suffix}", fraction) for model in models}
+            scratch = {model: per_participant(schedule, model, "target_only", fraction) for model in models}
+            accuracy.append(" & ".join([percent(fraction) if index == 0 else "", label,
+                                        *(accuracy_cell(tuned[model]) for model in models)]) + r" \\")
+            accuracy.append(" & ".join(["", r"\emph{permuted pre-training}",
+                                        *(accuracy_cell(control[model]) for model in models)]) + r" \\")
+            for other, reference in (("inner-only", scratch), ("permuted pre-training", control)):
+                effects.append(" & ".join([rf"{label} $-$ {other} ({percent(fraction)})",
+                                           *(effect_cell(tuned[model], reference[model]) for model in models)]) + r" \\")
+    return accuracy, effects
+
+
+def holm(p_values) -> list[float]:
+    """Holm-corrected p values, in the order given."""
+    p_values = np.asarray(p_values, dtype=float)
+    order = np.argsort(p_values)
+    scaled = np.maximum.accumulate(p_values[order] * np.arange(len(p_values), 0, -1)).clip(max=1.0)
+    corrected = np.empty_like(scaled)
+    corrected[order] = scaled
+    return corrected.tolist()
+
+
+def schedule_tests(schedule: pd.DataFrame) -> list[str]:
+    """One-sided Wilcoxon test of each schedule against training from scratch and against its permuted
+    pre-training control, Holm-corrected within each of the two families (fractions x schedules x networks)."""
+    models = [model for model in MODELS if model in set(schedule.model)]
+    lines = []
+    for other, reference_arm in (("inner-only", "target_only"), ("permuted pre-training", "shuffle_finetune_{}")):
+        family = []
+        for fraction in sorted(schedule.train_fraction.unique()):
+            for label, suffix in SCHEDULES.items():
+                for model in models:
+                    diff = (per_participant(schedule, model, f"finetune_{suffix}", fraction)
+                            - per_participant(schedule, model, reference_arm.format(suffix), fraction))
+                    p_value = stats.wilcoxon(diff, alternative="greater").pvalue if (diff != 0).any() else 1.0
+                    family.append((f"{other} | {label} | {fraction:.0%} | {model} | positive {int((diff > 0).sum())}/{len(diff)}",
+                                   p_value))
+        lines += [f"{name} | p {p_value:.3f} | holm {corrected:.3f}"
+                  for (name, p_value), corrected in zip(family, holm([p for _, p in family]))]
+    return lines
+
+
+def reciprocal_rows(reciprocal: pd.DataFrame, within: pd.DataFrame, seeds=REVISION_SEEDS) -> list[str]:
+    """The inner-trained model scored on the overt-only test trials, the overt-only arm on the same trials and
+    seeds, and their paired difference; the first row adds participants above chance and above their binomial
+    threshold."""
+    within = within[within.seed.isin(seeds)]
+    cells = {"Reciprocal, overt-only test trials": [], "Overt-only, same trials": [], r"Reciprocal $-$ overt-only": []}
+    for model in MODELS:
+        inner_trained = per_participant(reciprocal, model, "reciprocal_heldout")
+        overt = per_participant(within, model, "source_only")
+        n_test = reciprocal[(reciprocal.model == model) & (reciprocal.arm == "reciprocal_heldout")].groupby("subject").n_test.min()
+        threshold = stats.binom.ppf(0.95, n_test, CHANCE) / n_test
+        counts = f"{int((inner_trained > CHANCE).sum())}, {int((inner_trained > threshold).sum())}"
+        cells["Reciprocal, overt-only test trials"].append(f"{accuracy_cell(inner_trained)}; {counts}")
+        cells["Overt-only, same trials"].append(accuracy_cell(overt))
+        cells[r"Reciprocal $-$ overt-only"].append(effect_cell(inner_trained, overt))
+    return [" & ".join([label, *row]) + r" \\" for label, row in cells.items()]
+
+
+def control_rows(combined: pd.DataFrame, mmd: pd.DataFrame) -> list[str]:
+    """Shuffled-label means of the combined arm (every decoder) and of the MMD arm (networks)."""
+    rows = []
+    for label, runs, arm in ((r"shuffled combined", combined, "shuffle_combined"), ("shuffled MMD", mmd, "shuffle_mmd")):
+        cells = [rf"\emph{{{per_participant(runs, model, arm).mean():.3f}}}" if model in set(runs.model) else "--"
+                 for model in MODELS]
+        rows.append(" & ".join([rf"\quad \emph{{{label}}}", *cells]) + r" \\")
+    return rows
+
+
+def mmd_rows(reference: pd.DataFrame, weighted: dict[str, pd.DataFrame]) -> list[str]:
+    """Per network and penalty weight (0 = plain transfer): accuracy, its shuffled-label control, their paired
+    difference, and the MMD^2 of the selected model on the training and held-out sets with the value expected
+    for one distribution in parentheses."""
+    def discrepancy(runs, model, arm):
+        cell = runs[(runs.model == model) & (runs.arm == arm)].groupby("subject").mean(numeric_only=True).mean()
+        return " & ".join(f"{cell[f'mmd2_{pair}_end']:.3f} ({cell[f'mmd2_{pair}_null_end']:.3f})" for pair in ("train", "heldout"))
+
+    rows = []
+    for model in [model for model in MODELS if model in set(reference.model)]:
+        rows.append(" & ".join([model, "0", accuracy_cell(per_participant(reference, model, "transfer")), "--", "--",
+                                discrepancy(reference, model, "transfer")]) + r" \\")
+        for weight, runs in weighted.items():
+            penalised, control = per_participant(runs, model, "mmd"), per_participant(runs, model, "shuffle_mmd")
+            mean, low, high, _ = paired_effect(penalised, control)
+            rows.append(" & ".join(["", weight, accuracy_cell(penalised), f"{control.mean():.3f}",
+                                    f"{signed(mean)} [{signed(low)}, {signed(high)}]",
+                                    discrepancy(runs, model, "mmd")]) + r" \\")
     return rows
 
 
@@ -143,7 +259,23 @@ def main(argv: list[str] | None = None) -> None:
     (out / "supp_within.tex").write_text(appendix_table(pd.read_csv(runs / "honest_transfer" / "summary.csv")))
     rows = effect_rows(load_runs(runs / "honest_transfer"), load_runs(runs / "finetune"))
     (out / "effect_rows.tex").write_text("\n".join(rows) + "\n")
-    (out / "channel_rows.tex").write_text("\n".join(channel_rows(load_runs(runs / "overt_channels"))) + "\n")
+    revision = runs / "revision_r1"
+
+    def write(name: str, rows: list[str]) -> None:
+        (out / name).write_text("\n".join(rows) + "\n")
+
+    write("channel_rows.tex", channel_rows(load_runs(revision / "overt_channels_random")))
+    accuracy, effects = schedule_rows(load_runs(revision / "finetune_schedule"))
+    write("schedule_rows.tex", accuracy)
+    write("schedule_effect_rows.tex", effects)
+    (out / "schedule_tests.txt").write_text("\n".join(schedule_tests(load_runs(revision / "finetune_schedule"))) + "\n")
+    reciprocal = pd.concat([load_runs(revision / "reciprocal_heldout"), load_runs(revision / "reciprocal_heldout_cov")])
+    write("reciprocal_rows.tex", reciprocal_rows(reciprocal, load_runs(runs / "honest_transfer")))
+    combined = pd.concat([load_runs(revision / "mmd_reference"), load_runs(revision / "shuffle_combined_cov")])
+    weighted = {path.name.removeprefix("mmd_l"): load_runs(path)
+                for path in sorted(revision.glob("mmd_l*"), key=lambda path: float(path.name.removeprefix("mmd_l")))}
+    write("control_rows.tex", control_rows(combined, weighted["0.1"]))
+    write("mmd_rows.tex", mmd_rows(load_runs(revision / "mmd_reference"), weighted))
 
 
 if __name__ == "__main__":

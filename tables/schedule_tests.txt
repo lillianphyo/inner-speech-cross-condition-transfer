@@ -1,0 +1,24 @@
+inner-only | Low rate | 25% | EEGNet | positive 4/10 | p 0.429 | holm 1.000
+inner-only | Low rate | 25% | ShallowConvNet | positive 5/10 | p 0.312 | holm 1.000
+inner-only | Frozen | 25% | EEGNet | positive 4/10 | p 0.556 | holm 1.000
+inner-only | Frozen | 25% | ShallowConvNet | positive 5/10 | p 0.384 | holm 1.000
+inner-only | Low rate | 50% | EEGNet | positive 7/10 | p 0.053 | holm 0.633
+inner-only | Low rate | 50% | ShallowConvNet | positive 5/10 | p 0.312 | holm 1.000
+inner-only | Frozen | 50% | EEGNet | positive 7/10 | p 0.116 | holm 1.000
+inner-only | Frozen | 50% | ShallowConvNet | positive 5/10 | p 0.277 | holm 1.000
+inner-only | Low rate | 100% | EEGNet | positive 6/10 | p 0.461 | holm 1.000
+inner-only | Low rate | 100% | ShallowConvNet | positive 7/10 | p 0.188 | holm 1.000
+inner-only | Frozen | 100% | EEGNet | positive 6/10 | p 0.385 | holm 1.000
+inner-only | Frozen | 100% | ShallowConvNet | positive 8/10 | p 0.188 | holm 1.000
+permuted pre-training | Low rate | 25% | EEGNet | positive 6/10 | p 0.087 | holm 0.801
+permuted pre-training | Low rate | 25% | ShallowConvNet | positive 5/10 | p 0.461 | holm 1.000
+permuted pre-training | Frozen | 25% | EEGNet | positive 8/10 | p 0.005 | holm 0.059
+permuted pre-training | Frozen | 25% | ShallowConvNet | positive 6/10 | p 0.539 | holm 1.000
+permuted pre-training | Low rate | 50% | EEGNet | positive 8/10 | p 0.032 | holm 0.354
+permuted pre-training | Low rate | 50% | ShallowConvNet | positive 6/10 | p 0.385 | holm 1.000
+permuted pre-training | Frozen | 50% | EEGNet | positive 7/10 | p 0.080 | holm 0.801
+permuted pre-training | Frozen | 50% | ShallowConvNet | positive 6/10 | p 0.161 | holm 1.000
+permuted pre-training | Low rate | 100% | EEGNet | positive 5/10 | p 0.257 | holm 1.000
+permuted pre-training | Low rate | 100% | ShallowConvNet | positive 4/10 | p 0.663 | holm 1.000
+permuted pre-training | Frozen | 100% | EEGNet | positive 8/10 | p 0.138 | holm 1.000
+permuted pre-training | Frozen | 100% | ShallowConvNet | positive 5/10 | p 0.547 | holm 1.000

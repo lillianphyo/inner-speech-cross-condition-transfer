@@ -12,15 +12,24 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from experiments.inner_speech.paper_tables import (
+    accuracy_cell,
     appendix_table,
     channel_rows,
+    control_rows,
     effect_rows,
+    holm,
+    mmd_rows,
+    reciprocal_rows,
+    schedule_rows,
+    schedule_tests,
     load_runs,
     main,
     paired_effect,
     signed,
 )
 
+
+MODELS_ALL = ("EEGNet", "ShallowConvNet", "CSP+LDA", "Riemannian")
 
 def test_signed_uses_latex_minus():
     assert signed(-0.94) == "$-$0.9"
@@ -110,6 +119,7 @@ def test_channel_rows_pair_each_anatomical_set_with_the_mean_of_equal_size_rando
         r"Left sensorimotor $-$ random (9)", r"Right sensorimotor $-$ random (9)"]
     assert [row.split(" & ")[1].split(" ")[0] for row in rows] == ["+2.0", "+0.0", "$-$3.0", "+1.0"]
     assert all(row.endswith(r" \\") for row in rows)
+    assert all(len(row.split(" & ")) == 4 for row in rows)
 
 
 def test_channel_rows_use_the_overt_arm_only():
@@ -121,10 +131,95 @@ def test_channel_rows_use_the_overt_arm_only():
 
 def test_committed_tables_regenerate_from_runs(tmp_path):
     main(["--runs", str(ROOT / "runs"), "--out-dir", str(tmp_path)])
-    for name in ("supp_within.tex", "effect_rows.tex", "channel_rows.tex"):
+    names = ("supp_within.tex", "effect_rows.tex", "channel_rows.tex", "schedule_rows.tex", "schedule_effect_rows.tex",
+             "reciprocal_rows.tex", "control_rows.tex", "mmd_rows.tex", "schedule_tests.txt")
+    for name in names:
         assert (tmp_path / name).read_text() == (ROOT / "tables" / name).read_text()
 
 
 def test_load_runs_pools_every_participant():
     runs = load_runs(ROOT / "runs" / "finetune")
     assert sorted(runs.subject.unique()) == [f"sub-{i:02d}" for i in range(1, 11)]
+
+
+def _arm_runs(accuracy, models=("EEGNet", "ShallowConvNet"), fractions=(1.0,), n_test=40, extra=None):
+    return pd.DataFrame([
+        dict(subject=subject, window="action", model=model, seed=seed, arm=arm, train_fraction=fraction,
+             n_test=n_test, accuracy=value + offset, **(extra or {}))
+        for subject, offset in (("sub-01", 0.00), ("sub-02", 0.02), ("sub-03", 0.04))
+        for model in models for seed in (0, 1) for fraction in fractions
+        for arm, value in accuracy.items()
+    ])
+
+
+def test_accuracy_cell_gives_the_mean_and_t_interval_over_participants():
+    values = pd.Series([0.20, 0.30, 0.40])
+    half = stats.t.ppf(0.975, 2) * values.std(ddof=1) / np.sqrt(3)
+    assert accuracy_cell(values) == f"0.300 [{0.3 - half:.3f}, {0.3 + half:.3f}]"
+
+
+def test_schedule_rows_list_each_schedule_with_its_control_and_paired_effects():
+    arms = {"target_only": 0.25, "finetune_lowlr": 0.27, "shuffle_finetune_lowlr": 0.26,
+            "finetune_frozen": 0.24, "shuffle_finetune_frozen": 0.25}
+    accuracy, effects = schedule_rows(_arm_runs(arms, fractions=(0.25, 1.0)))
+    assert len(accuracy) == 8 and len(effects) == 8
+    assert accuracy[0].startswith(r"25\% & Low rate & 0.290 [")
+    assert accuracy[1].startswith(r" & \emph{permuted pre-training} & ")
+    assert effects[0].startswith(r"Low rate $-$ inner-only (25\%) & +2.0 [")
+    assert effects[1].startswith(r"Low rate $-$ permuted pre-training (25\%) & +1.0 [")
+    assert effects[2].startswith(r"Frozen $-$ inner-only (25\%) & $-$1.0 [")
+
+
+def test_reciprocal_rows_pair_the_inner_trained_model_with_overt_only_on_the_same_seeds():
+    reciprocal = _arm_runs({"reciprocal_heldout": 0.26}, models=MODELS_ALL, n_test=20)
+    within = _arm_runs({"source_only": 0.36}, models=MODELS_ALL, n_test=20)
+    within = pd.concat([within, within.assign(seed=4, accuracy=0.9)])
+    rows = reciprocal_rows(reciprocal, within, seeds=(0, 1))
+    assert rows[0].startswith("Reciprocal, overt-only test trials & 0.280 [")
+    assert rows[0].split(" & ")[1].endswith("; 3, 0")
+    assert rows[1].startswith("Overt-only, same trials & 0.380 [")
+    assert rows[2].startswith(r"Reciprocal $-$ overt-only & $-$10.0 [")
+    assert all(len(row.split(" & ")) == 5 for row in rows)
+
+
+def test_control_rows_report_the_shuffled_means_and_dash_where_an_arm_was_not_run():
+    combined = _arm_runs({"shuffle_combined": 0.25}, models=MODELS_ALL)
+    mmd = _arm_runs({"shuffle_mmd": 0.24})
+    rows = control_rows(combined, mmd)
+    assert rows[0] == r"\quad \emph{shuffled combined} & \emph{0.270} & \emph{0.270} & \emph{0.270} & \emph{0.270} \\"
+    assert rows[1] == r"\quad \emph{shuffled MMD} & \emph{0.260} & \emph{0.260} & -- & -- \\"
+
+
+def test_mmd_rows_show_accuracy_and_discrepancy_for_each_weight():
+    log = dict(mmd2_train_end=0.04, mmd2_train_null_end=0.01, mmd2_heldout_end=0.07, mmd2_heldout_null_end=0.04)
+    reference = _arm_runs({"transfer": 0.25}, extra=log)
+    weighted = {"0.1": _arm_runs({"mmd": 0.26, "shuffle_mmd": 0.25}, extra=dict(log, mmd2_train_end=0.02))}
+    rows = mmd_rows(reference, weighted)
+    assert len(rows) == 4
+    assert rows[0].startswith("EEGNet & 0 & 0.270 [") and rows[0].endswith(r"& -- & -- & 0.040 (0.010) & 0.070 (0.040) \\")
+    assert rows[1].startswith(" & 0.1 & 0.280 [")
+    assert "+1.0 [" in rows[1] and rows[1].endswith(r"& 0.020 (0.010) & 0.070 (0.040) \\")
+    assert rows[2].startswith("ShallowConvNet & 0 & ")
+
+
+def test_channel_rows_count_the_random_draws_below_the_anatomical_set():
+    runs = _channel_runs({
+        "left_primary_strip": 0.30, "right_primary_strip": 0.28, "random_3_0": 0.27, "random_3_1": 0.29,
+        "left_sensorimotor": 0.31, "right_sensorimotor": 0.35, "random_9_0": 0.33, "random_9_1": 0.36,
+    })
+    rows = channel_rows(runs)
+    assert [row.split(" & ")[-1] for row in rows] == [r"2 of 2 \\", r"1 of 2 \\", r"0 of 2 \\", r"1 of 2 \\"]
+
+
+def test_holm_scales_sorted_p_values_and_keeps_them_monotone():
+    assert holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
+    assert holm([0.5, 0.9]) == pytest.approx([1.0, 1.0])
+
+
+def test_schedule_tests_report_one_line_per_comparison_with_corrected_p():
+    arms = {"target_only": 0.25, "finetune_lowlr": 0.27, "shuffle_finetune_lowlr": 0.26,
+            "finetune_frozen": 0.24, "shuffle_finetune_frozen": 0.25}
+    lines = schedule_tests(_arm_runs(arms, fractions=(0.25, 1.0)))
+    assert len(lines) == 16
+    assert lines[0].startswith("inner-only | Low rate | 25% | EEGNet | positive 3/3 | p ")
+    assert all(" | holm " in line for line in lines)
