@@ -26,7 +26,9 @@ ARM_LABELS = {
     "mmd": "transfer + MMD",
     "combined": "combined",
     "reciprocal": "reciprocal",
+    "reciprocal_heldout": "reciprocal, held-out trials",
 }
+PERMUTATION_CELLS = ("source_only", "target_only", "transfer", "combined", "reciprocal", "reciprocal_heldout")
 FINETUNE_FRACTIONS = (0.25, 0.5, 1.0)
 SCHEDULES = {"Low rate": "lowlr", "Frozen": "frozen"}
 REVISION_SEEDS = (0, 1, 2)
@@ -231,6 +233,22 @@ def mmd_rows(reference: pd.DataFrame, weighted: dict[str, pd.DataFrame]) -> list
     return rows
 
 
+def permutation_rows(thresholds: pd.DataFrame) -> list[str]:
+    """Participants above their label-permutation threshold and above their binomial threshold, per cell."""
+    rows = []
+    for model in MODELS:
+        for cell in PERMUTATION_CELLS:
+            part = thresholds[(thresholds.model == model) & (thresholds.cell == cell)]
+            if part.empty:
+                continue
+            spans = [f"{part[column].min():.3f}--{part[column].max():.3f}"
+                     for column in ("threshold95", "binomial_threshold")]
+            counts = [int((part.observed > part[column]).sum()) for column in ("threshold95", "binomial_threshold")]
+            rows.append(" & ".join([model, ARM_LABELS[cell], f"{part.observed.mean():.3f}", spans[0], str(counts[0]),
+                                    spans[1], str(counts[1])]) + r" \\")
+    return rows
+
+
 def appendix_table(summary: pd.DataFrame) -> str:
     order = summary.assign(
         _w=summary.window.map(WINDOWS.index),
@@ -298,6 +316,8 @@ def main(argv: list[str] | None = None) -> None:
     write("control_rows.tex", control_rows(combined, weighted["0.1"]))
     write("mmd_rows.tex", mmd_rows(load_runs(revision / "mmd_reference"), weighted))
     (out / "mmd_tests.txt").write_text("\n".join(mmd_tests(load_runs(revision / "mmd_reference"), weighted)) + "\n")
+    thresholds = pd.concat([pd.read_csv(path) for path in sorted(revision.glob("permutation_null_*/thresholds.csv"))])
+    write("permutation_rows.tex", permutation_rows(thresholds))
 
 
 if __name__ == "__main__":

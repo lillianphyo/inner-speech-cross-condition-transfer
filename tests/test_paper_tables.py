@@ -26,6 +26,7 @@ from experiments.inner_speech.paper_tables import (
     load_runs,
     main,
     paired_effect,
+    permutation_rows,
     signed,
 )
 
@@ -236,3 +237,18 @@ def test_mmd_tests_compare_each_weight_with_its_control_and_with_plain_transfer(
     assert "| vs transfer +1.0 [" in lines[0]
     assert "| train lower 3/3 | heldout lower 0/3" in lines[0]
     assert " holm " in lines[0]
+
+
+def test_permutation_rows_count_participants_above_each_threshold():
+    thresholds = pd.DataFrame([
+        dict(subject="sub-01", model="Riemannian", cell="reciprocal", observed=0.31, threshold95=0.29,
+             binomial_threshold=0.32),
+        dict(subject="sub-02", model="Riemannian", cell="reciprocal", observed=0.25, threshold95=0.28,
+             binomial_threshold=0.32),
+        dict(subject="sub-01", model="CSP+LDA", cell="source_only", observed=0.45, threshold95=0.34,
+             binomial_threshold=0.40),
+    ])
+    assert permutation_rows(thresholds) == [
+        r"CSP+LDA & overt-only & 0.450 & 0.340--0.340 & 1 & 0.400--0.400 & 1 \\",
+        r"Riemannian & reciprocal & 0.280 & 0.280--0.290 & 1 & 0.320--0.320 & 0 \\",
+    ]
