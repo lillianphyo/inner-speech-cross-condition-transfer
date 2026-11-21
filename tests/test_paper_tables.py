@@ -23,6 +23,7 @@ from experiments.inner_speech.paper_tables import (
     reciprocal_rows,
     schedule_rows,
     schedule_tests,
+    shuffled_reference,
     load_runs,
     main,
     paired_effect,
@@ -252,3 +253,14 @@ def test_permutation_rows_count_participants_above_each_threshold():
         r"CSP+LDA & overt-only & 0.450 & 0.340--0.340 & 1 & 0.400--0.400 & 1 \\",
         r"Riemannian & reciprocal & 0.280 & 0.280--0.290 & 1 & 0.320--0.320 & 0 \\",
     ]
+
+
+def test_shuffled_reference_counts_network_participants_above_the_pooled_shuffled_runs():
+    runs = _arm_runs({"shuffle_target": 0.24, "shuffle_transfer": 0.25, "shuffle_source": 0.26,
+                      "target_only": 0.20, "transfer": 0.27, "combined": 0.30, "source_only": 0.40})
+    lines = shuffled_reference(runs)
+    assert lines[0] == "inner test: 12 shuffled participant means, 95th percentile 0.290, maximum 0.290"
+    assert lines[1] == "  EEGNet inner-only: 0 of 3 above"
+    assert lines[3] == "  EEGNet combined: 3 of 3 above"
+    assert lines[7] == "overt test: 6 shuffled participant means, 95th percentile 0.300, maximum 0.300"
+    assert lines[8] == "  EEGNet overt-only: 3 of 3 above"

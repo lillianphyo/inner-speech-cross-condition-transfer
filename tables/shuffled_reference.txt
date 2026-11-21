@@ -1,0 +1,10 @@
+inner test: 40 shuffled participant means, 95th percentile 0.295, maximum 0.300
+  EEGNet inner-only: 0 of 10 above
+  EEGNet transfer: 0 of 10 above
+  EEGNet combined: 2 of 10 above
+  ShallowConvNet inner-only: 1 of 10 above
+  ShallowConvNet transfer: 0 of 10 above
+  ShallowConvNet combined: 1 of 10 above
+overt test: 20 shuffled participant means, 95th percentile 0.300, maximum 0.300
+  EEGNet overt-only: 7 of 10 above
+  ShallowConvNet overt-only: 7 of 10 above

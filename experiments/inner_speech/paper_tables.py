@@ -26,8 +26,13 @@ ARM_LABELS = {
     "mmd": "transfer + MMD",
     "combined": "combined",
     "reciprocal": "reciprocal",
-    "reciprocal_heldout": "reciprocal, held-out trials",
+    "reciprocal_heldout": "reciprocal (held-out)",
 }
+NETWORKS = ("EEGNet", "ShallowConvNet")
+SHUFFLED_REFERENCES = (
+    ("inner test", ("shuffle_target", "shuffle_transfer"), ("target_only", "transfer", "combined")),
+    ("overt test", ("shuffle_source",), ("source_only",)),
+)
 PERMUTATION_CELLS = ("source_only", "target_only", "transfer", "combined", "reciprocal", "reciprocal_heldout")
 FINETUNE_FRACTIONS = (0.25, 0.5, 1.0)
 SCHEDULES = {"Low rate": "lowlr", "Frozen": "frozen"}
@@ -249,6 +254,21 @@ def permutation_rows(thresholds: pd.DataFrame) -> list[str]:
     return rows
 
 
+def shuffled_reference(runs: pd.DataFrame) -> list[str]:
+    """Network participants above the 95th percentile of the pooled shuffled-label participant means."""
+    lines = []
+    for label, shuffled_arms, arms in SHUFFLED_REFERENCES:
+        pooled = pd.concat([per_participant(runs, model, arm, 1.0) for model in NETWORKS for arm in shuffled_arms])
+        threshold = np.percentile(pooled, 95)
+        lines.append(f"{label}: {len(pooled)} shuffled participant means, 95th percentile {threshold:.3f}, "
+                     f"maximum {pooled.max():.3f}")
+        for model in NETWORKS:
+            for arm in arms:
+                values = per_participant(runs, model, arm, 1.0)
+                lines.append(f"  {model} {ARM_LABELS[arm]}: {int((values > threshold).sum())} of {len(values)} above")
+    return lines
+
+
 def appendix_table(summary: pd.DataFrame) -> str:
     order = summary.assign(
         _w=summary.window.map(WINDOWS.index),
@@ -318,6 +338,7 @@ def main(argv: list[str] | None = None) -> None:
     (out / "mmd_tests.txt").write_text("\n".join(mmd_tests(load_runs(revision / "mmd_reference"), weighted)) + "\n")
     thresholds = pd.concat([pd.read_csv(path) for path in sorted(revision.glob("permutation_null_*/thresholds.csv"))])
     write("permutation_rows.tex", permutation_rows(thresholds))
+    write("shuffled_reference.txt", shuffled_reference(load_runs(runs / "honest_transfer")))
 
 
 if __name__ == "__main__":

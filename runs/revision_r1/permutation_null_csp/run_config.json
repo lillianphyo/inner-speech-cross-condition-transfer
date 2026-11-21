@@ -1,0 +1,14 @@
+{
+  "permutations": 200,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "window": {
+    "action": [
+      0.5,
+      3.0
+    ]
+  }
+}
