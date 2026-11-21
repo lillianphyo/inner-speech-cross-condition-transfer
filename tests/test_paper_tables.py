@@ -240,18 +240,22 @@ def test_mmd_tests_compare_each_weight_with_its_control_and_with_plain_transfer(
     assert " holm " in lines[0]
 
 
-def test_permutation_rows_count_participants_above_each_threshold():
+def test_permutation_rows_count_participants_by_permutation_p_and_add_holm_group_p():
     thresholds = pd.DataFrame([
         dict(subject="sub-01", model="Riemannian", cell="reciprocal", observed=0.31, threshold95=0.29,
-             binomial_threshold=0.32),
-        dict(subject="sub-02", model="Riemannian", cell="reciprocal", observed=0.25, threshold95=0.28,
-             binomial_threshold=0.32),
+             binomial_threshold=0.32, p_value=0.01),
+        dict(subject="sub-02", model="Riemannian", cell="reciprocal", observed=0.29, threshold95=0.28,
+             binomial_threshold=0.32, p_value=0.055),
         dict(subject="sub-01", model="CSP+LDA", cell="source_only", observed=0.45, threshold95=0.34,
-             binomial_threshold=0.40),
+             binomial_threshold=0.40, p_value=0.005),
     ])
-    assert permutation_rows(thresholds) == [
-        r"CSP+LDA & overt-only & 0.450 & 0.340--0.340 & 1 & 0.400--0.400 & 1 \\",
-        r"Riemannian & reciprocal & 0.280 & 0.280--0.290 & 1 & 0.320--0.320 & 0 \\",
+    summary = pd.DataFrame([
+        dict(model="Riemannian", cell="reciprocal", group_p=0.04),
+        dict(model="CSP+LDA", cell="source_only", group_p=0.01),
+    ])
+    assert permutation_rows(thresholds, summary) == [
+        r"CSP+LDA & overt-only & 0.450 & 0.340--0.340 & 1 & 0.400--0.400 & 1 & 0.010 & 0.020 \\",
+        r"Riemannian & reciprocal & 0.300 & 0.280--0.290 & 1 & 0.320--0.320 & 0 & 0.040 & 0.040 \\",
     ]
 
 

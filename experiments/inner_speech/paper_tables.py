@@ -238,8 +238,10 @@ def mmd_rows(reference: pd.DataFrame, weighted: dict[str, pd.DataFrame]) -> list
     return rows
 
 
-def permutation_rows(thresholds: pd.DataFrame) -> list[str]:
-    """Participants above their label-permutation threshold and above their binomial threshold, per cell."""
+def permutation_rows(thresholds: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
+    """Participants with permutation p <= 0.05 and above their binomial threshold, with the group permutation p
+    and its Holm correction over the listed cells."""
+    summary = summary.assign(holm=holm(summary.group_p)).set_index(["model", "cell"])
     rows = []
     for model in MODELS:
         for cell in PERMUTATION_CELLS:
@@ -248,9 +250,12 @@ def permutation_rows(thresholds: pd.DataFrame) -> list[str]:
                 continue
             spans = [f"{part[column].min():.3f}--{part[column].max():.3f}"
                      for column in ("threshold95", "binomial_threshold")]
-            counts = [int((part.observed > part[column]).sum()) for column in ("threshold95", "binomial_threshold")]
-            rows.append(" & ".join([model, ARM_LABELS[cell], f"{part.observed.mean():.3f}", spans[0], str(counts[0]),
-                                    spans[1], str(counts[1])]) + r" \\")
+            group = summary.loc[(model, cell)]
+            rows.append(" & ".join([
+                model, ARM_LABELS[cell], f"{part.observed.mean():.3f}", spans[0], str(int((part.p_value <= 0.05).sum())),
+                spans[1], str(int((part.observed > part.binomial_threshold).sum())),
+                f"{group.group_p:.3f}", f"{group.holm:.3f}",
+            ]) + r" \\")
     return rows
 
 
@@ -336,8 +341,11 @@ def main(argv: list[str] | None = None) -> None:
     write("control_rows.tex", control_rows(combined, weighted["0.1"]))
     write("mmd_rows.tex", mmd_rows(load_runs(revision / "mmd_reference"), weighted))
     (out / "mmd_tests.txt").write_text("\n".join(mmd_tests(load_runs(revision / "mmd_reference"), weighted)) + "\n")
-    thresholds = pd.concat([pd.read_csv(path) for path in sorted(revision.glob("permutation_null_*/thresholds.csv"))])
-    write("permutation_rows.tex", permutation_rows(thresholds))
+    thresholds, summary = (
+        pd.concat([pd.read_csv(path) for path in sorted(revision.glob(f"permutation_null_*/{name}.csv"))])
+        for name in ("thresholds", "summary")
+    )
+    write("permutation_rows.tex", permutation_rows(thresholds, summary))
     write("shuffled_reference.txt", shuffled_reference(load_runs(runs / "honest_transfer")))
 
 
