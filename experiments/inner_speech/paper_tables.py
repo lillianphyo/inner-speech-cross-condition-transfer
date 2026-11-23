@@ -238,6 +238,11 @@ def mmd_rows(reference: pd.DataFrame, weighted: dict[str, pd.DataFrame]) -> list
     return rows
 
 
+def most_permutations(frame: pd.DataFrame) -> pd.DataFrame:
+    """Rows of the run with the most permutations for each model and cell."""
+    return frame[frame.permutations == frame.groupby(["model", "cell"]).permutations.transform("max")]
+
+
 def permutation_rows(thresholds: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
     """Participants with permutation p <= 0.05 and above their binomial threshold, with the group permutation p
     and its Holm correction over the listed cells."""
@@ -342,7 +347,9 @@ def main(argv: list[str] | None = None) -> None:
     write("mmd_rows.tex", mmd_rows(load_runs(revision / "mmd_reference"), weighted))
     (out / "mmd_tests.txt").write_text("\n".join(mmd_tests(load_runs(revision / "mmd_reference"), weighted)) + "\n")
     thresholds, summary = (
-        pd.concat([pd.read_csv(path) for path in sorted(revision.glob(f"permutation_null_*/{name}.csv"))])
+        most_permutations(
+            pd.concat([pd.read_csv(path) for path in sorted(revision.glob(f"permutation_null_*/{name}.csv"))])
+        )
         for name in ("thresholds", "summary")
     )
     write("permutation_rows.tex", permutation_rows(thresholds, summary))

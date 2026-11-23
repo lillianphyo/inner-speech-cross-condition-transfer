@@ -27,6 +27,7 @@ from experiments.inner_speech.paper_tables import (
     load_runs,
     main,
     paired_effect,
+    most_permutations,
     permutation_rows,
     signed,
 )
@@ -257,6 +258,16 @@ def test_permutation_rows_count_participants_by_permutation_p_and_add_holm_group
         r"CSP+LDA & overt-only & 0.450 & 0.340--0.340 & 1 & 0.400--0.400 & 1 & 0.010 & 0.020 \\",
         r"Riemannian & reciprocal & 0.300 & 0.280--0.290 & 1 & 0.320--0.320 & 0 & 0.040 & 0.040 \\",
     ]
+
+
+def test_most_permutations_keeps_the_run_with_more_permutations_for_each_cell():
+    frame = pd.DataFrame([
+        dict(model="CSP+LDA", cell="transfer", subject="sub-01", p_value=0.04, permutations=200),
+        dict(model="CSP+LDA", cell="transfer", subject="sub-01", p_value=0.06, permutations=1000),
+        dict(model="CSP+LDA", cell="combined", subject="sub-01", p_value=0.90, permutations=200),
+    ])
+    kept = most_permutations(frame)
+    assert kept[["cell", "p_value", "permutations"]].values.tolist() == [["transfer", 0.06, 1000], ["combined", 0.90, 200]]
 
 
 def test_shuffled_reference_counts_network_participants_above_the_pooled_shuffled_runs():
