@@ -1,1 +1,1 @@
-CSP+LDA transfer, held-out session: accuracy 0.254, 1 of 10 participants with permutation p <= 0.05 (smallest p 0.026), group p 0.194, 500 permutations
+CSP+LDA transfer, held-out session: accuracy 0.254, 1 of 10 participants with permutation p <= 0.05 (sub-09), two smallest p 0.026 and 0.054, group p 0.194, 500 permutations, thresholds 0.271--0.279 (pooled-session 0.306--0.317), pooled-session participants with p <= 0.05: sub-01, sub-03, sub-05

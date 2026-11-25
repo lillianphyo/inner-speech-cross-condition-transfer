@@ -274,15 +274,27 @@ def permutation_run_dirs(revision: Path) -> tuple[list[Path], list[Path]]:
     return pooled, heldout
 
 
-def heldout_permutation_lines(thresholds: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
-    """One line per held-out-session permutation cell: accuracy, participant count, smallest p and group p."""
+def heldout_permutation_lines(thresholds: pd.DataFrame, summary: pd.DataFrame, pooled: pd.DataFrame) -> list[str]:
+    """One line per held-out-session permutation cell: accuracy, participants, p-values and thresholds,
+    beside the thresholds and participants of the same cell under the pooled-session split."""
+    def span(frame: pd.DataFrame) -> str:
+        return f"{frame.threshold95.min():.3f}--{frame.threshold95.max():.3f}"
+
+    def counted(frame: pd.DataFrame) -> str:
+        return ", ".join(frame.subject[frame.p_value <= 0.05])
+
     lines = []
     for group in summary.itertuples():
-        part = thresholds[(thresholds.model == group.model) & (thresholds.cell == group.cell)]
+        part, reference = (frame[(frame.model == group.model) & (frame.cell == group.cell)]
+                           for frame in (thresholds, pooled))
+        smallest = part.p_value.nsmallest(2)
         lines.append(
             f"{group.model} {ARM_LABELS[group.cell]}, held-out session: accuracy {part.observed.mean():.3f}, "
             f"{int((part.p_value <= 0.05).sum())} of {len(part)} participants with permutation p <= 0.05 "
-            f"(smallest p {part.p_value.min():.3f}), group p {group.group_p:.3f}, {group.permutations} permutations"
+            f"({counted(part)}), two smallest p {smallest.iloc[0]:.3f} and {smallest.iloc[1]:.3f}, "
+            f"group p {group.group_p:.3f}, {group.permutations} permutations, "
+            f"thresholds {span(part)} (pooled-session {span(reference)}), "
+            f"pooled-session participants with p <= 0.05: {counted(reference)}"
         )
     return lines
 
@@ -374,9 +386,10 @@ def main(argv: list[str] | None = None) -> None:
     def read(paths: list[Path], name: str) -> pd.DataFrame:
         return pd.concat([pd.read_csv(path / f"{name}.csv") for path in paths])
 
-    write("permutation_rows.tex",
-          permutation_rows(most_permutations(read(pooled, "thresholds")), most_permutations(read(pooled, "summary"))))
-    write("permutation_heldout.txt", heldout_permutation_lines(read(heldout, "thresholds"), read(heldout, "summary")))
+    thresholds = most_permutations(read(pooled, "thresholds"))
+    write("permutation_rows.tex", permutation_rows(thresholds, most_permutations(read(pooled, "summary"))))
+    write("permutation_heldout.txt",
+          heldout_permutation_lines(read(heldout, "thresholds"), read(heldout, "summary"), thresholds))
     write("shuffled_reference.txt", shuffled_reference(load_runs(runs / "honest_transfer")))
 
 

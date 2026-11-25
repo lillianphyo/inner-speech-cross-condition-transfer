@@ -273,15 +273,23 @@ def test_most_permutations_keeps_the_run_with_more_permutations_for_each_cell():
     assert kept[["cell", "p_value", "permutations"]].values.tolist() == [["transfer", 0.06, 1000], ["combined", 0.90, 200]]
 
 
-def test_heldout_permutation_lines_give_count_smallest_p_and_group_p():
+def test_heldout_permutation_lines_give_counts_p_values_thresholds_and_the_pooled_participants():
     thresholds = pd.DataFrame([
-        dict(subject="sub-01", model="CSP+LDA", cell="transfer", observed=0.28, p_value=0.026, permutations=500),
-        dict(subject="sub-02", model="CSP+LDA", cell="transfer", observed=0.24, p_value=0.054, permutations=500),
+        dict(subject="sub-01", model="CSP+LDA", cell="transfer", observed=0.28, p_value=0.026, threshold95=0.271,
+             permutations=500),
+        dict(subject="sub-02", model="CSP+LDA", cell="transfer", observed=0.24, p_value=0.054, threshold95=0.279,
+             permutations=500),
     ])
     summary = pd.DataFrame([dict(model="CSP+LDA", cell="transfer", group_p=0.1936, permutations=500)])
-    assert heldout_permutation_lines(thresholds, summary) == [
+    pooled = pd.DataFrame([
+        dict(subject="sub-01", model="CSP+LDA", cell="transfer", p_value=0.20, threshold95=0.306),
+        dict(subject="sub-02", model="CSP+LDA", cell="transfer", p_value=0.004, threshold95=0.317),
+        dict(subject="sub-02", model="CSP+LDA", cell="combined", p_value=0.001, threshold95=0.400),
+    ])
+    assert heldout_permutation_lines(thresholds, summary, pooled) == [
         "CSP+LDA transfer, held-out session: accuracy 0.260, 1 of 2 participants with permutation p <= 0.05 "
-        "(smallest p 0.026), group p 0.194, 500 permutations",
+        "(sub-01), two smallest p 0.026 and 0.054, group p 0.194, 500 permutations, "
+        "thresholds 0.271--0.279 (pooled-session 0.306--0.317), pooled-session participants with p <= 0.05: sub-02",
     ]
 
 
