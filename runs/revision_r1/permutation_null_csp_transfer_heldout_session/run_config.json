@@ -1,0 +1,19 @@
+{
+  "held_out_sessions": [
+    "ses-01",
+    "ses-02",
+    "ses-03"
+  ],
+  "permutations": 500,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "window": {
+    "action": [
+      0.5,
+      3.0
+    ]
+  }
+}

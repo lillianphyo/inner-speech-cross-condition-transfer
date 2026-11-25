@@ -1,0 +1,2 @@
+model,cell,n_subjects,mean_accuracy,subjects_above_permutation,subjects_above_binomial,group_threshold95,group_p,permutations
+CSP+LDA,transfer,10,0.25413359788359785,1,0,0.25823974867724864,0.1936127744510978,500

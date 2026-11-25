@@ -28,6 +28,8 @@ from experiments.inner_speech.paper_tables import (
     main,
     paired_effect,
     most_permutations,
+    heldout_permutation_lines,
+    permutation_run_dirs,
     permutation_rows,
     signed,
 )
@@ -136,7 +138,8 @@ def test_channel_rows_use_the_overt_arm_only():
 def test_committed_tables_regenerate_from_runs(tmp_path):
     main(["--runs", str(ROOT / "runs"), "--out-dir", str(tmp_path)])
     names = ("supp_within.tex", "effect_rows.tex", "channel_rows.tex", "schedule_rows.tex", "schedule_effect_rows.tex",
-             "reciprocal_rows.tex", "control_rows.tex", "mmd_rows.tex", "schedule_tests.txt", "mmd_tests.txt")
+             "reciprocal_rows.tex", "control_rows.tex", "mmd_rows.tex", "schedule_tests.txt", "mmd_tests.txt",
+             "permutation_rows.tex", "permutation_heldout.txt")
     for name in names:
         assert (tmp_path / name).read_text() == (ROOT / "tables" / name).read_text()
 
@@ -268,6 +271,29 @@ def test_most_permutations_keeps_the_run_with_more_permutations_for_each_cell():
     ])
     kept = most_permutations(frame)
     assert kept[["cell", "p_value", "permutations"]].values.tolist() == [["transfer", 0.06, 1000], ["combined", 0.90, 200]]
+
+
+def test_heldout_permutation_lines_give_count_smallest_p_and_group_p():
+    thresholds = pd.DataFrame([
+        dict(subject="sub-01", model="CSP+LDA", cell="transfer", observed=0.28, p_value=0.026, permutations=500),
+        dict(subject="sub-02", model="CSP+LDA", cell="transfer", observed=0.24, p_value=0.054, permutations=500),
+    ])
+    summary = pd.DataFrame([dict(model="CSP+LDA", cell="transfer", group_p=0.1936, permutations=500)])
+    assert heldout_permutation_lines(thresholds, summary) == [
+        "CSP+LDA transfer, held-out session: accuracy 0.260, 1 of 2 participants with permutation p <= 0.05 "
+        "(smallest p 0.026), group p 0.194, 500 permutations",
+    ]
+
+
+def test_permutation_run_dirs_keep_the_held_out_session_run_out_of_the_pooled_table(tmp_path):
+    for name in ("permutation_null_csp", "permutation_null_csp_transfer_1000",
+                 "permutation_null_csp_transfer_heldout_session"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "run_config.json").write_text(
+            '{"held_out_sessions": ["ses-01"]}' if "heldout" in name else '{"permutations": 200}')
+    pooled, heldout = permutation_run_dirs(tmp_path)
+    assert [path.name for path in pooled] == ["permutation_null_csp", "permutation_null_csp_transfer_1000"]
+    assert [path.name for path in heldout] == ["permutation_null_csp_transfer_heldout_session"]
 
 
 def test_shuffled_reference_counts_network_participants_above_the_pooled_shuffled_runs():

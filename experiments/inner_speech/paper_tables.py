@@ -7,6 +7,7 @@ appendix longtable (Table A1) from runs/.
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -264,6 +265,28 @@ def permutation_rows(thresholds: pd.DataFrame, summary: pd.DataFrame) -> list[st
     return rows
 
 
+def permutation_run_dirs(revision: Path) -> tuple[list[Path], list[Path]]:
+    """Permutation runs under the pooled-session split and those with a held-out session."""
+    pooled, heldout = [], []
+    for path in sorted(revision.glob("permutation_null_*")):
+        config = json.loads((path / "run_config.json").read_text())
+        (heldout if config.get("held_out_sessions") else pooled).append(path)
+    return pooled, heldout
+
+
+def heldout_permutation_lines(thresholds: pd.DataFrame, summary: pd.DataFrame) -> list[str]:
+    """One line per held-out-session permutation cell: accuracy, participant count, smallest p and group p."""
+    lines = []
+    for group in summary.itertuples():
+        part = thresholds[(thresholds.model == group.model) & (thresholds.cell == group.cell)]
+        lines.append(
+            f"{group.model} {ARM_LABELS[group.cell]}, held-out session: accuracy {part.observed.mean():.3f}, "
+            f"{int((part.p_value <= 0.05).sum())} of {len(part)} participants with permutation p <= 0.05 "
+            f"(smallest p {part.p_value.min():.3f}), group p {group.group_p:.3f}, {group.permutations} permutations"
+        )
+    return lines
+
+
 def shuffled_reference(runs: pd.DataFrame) -> list[str]:
     """Network participants above the 95th percentile of the pooled shuffled-label participant means."""
     lines = []
@@ -346,13 +369,14 @@ def main(argv: list[str] | None = None) -> None:
     write("control_rows.tex", control_rows(combined, weighted["0.1"]))
     write("mmd_rows.tex", mmd_rows(load_runs(revision / "mmd_reference"), weighted))
     (out / "mmd_tests.txt").write_text("\n".join(mmd_tests(load_runs(revision / "mmd_reference"), weighted)) + "\n")
-    thresholds, summary = (
-        most_permutations(
-            pd.concat([pd.read_csv(path) for path in sorted(revision.glob(f"permutation_null_*/{name}.csv"))])
-        )
-        for name in ("thresholds", "summary")
-    )
-    write("permutation_rows.tex", permutation_rows(thresholds, summary))
+    pooled, heldout = permutation_run_dirs(revision)
+
+    def read(paths: list[Path], name: str) -> pd.DataFrame:
+        return pd.concat([pd.read_csv(path / f"{name}.csv") for path in paths])
+
+    write("permutation_rows.tex",
+          permutation_rows(most_permutations(read(pooled, "thresholds")), most_permutations(read(pooled, "summary"))))
+    write("permutation_heldout.txt", heldout_permutation_lines(read(heldout, "thresholds"), read(heldout, "summary")))
     write("shuffled_reference.txt", shuffled_reference(load_runs(runs / "honest_transfer")))
 
 
