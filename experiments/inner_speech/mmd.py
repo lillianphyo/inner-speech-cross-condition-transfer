@@ -31,3 +31,22 @@ def mmd_regularizer(X_source: np.ndarray, X_target: np.ndarray, *, weight: float
         return weight * mmd_rbf(model.features(source[picks_s]), model.features(target[picks_t]))
 
     return regularizer
+
+
+def feature_mmd(model, X_a: np.ndarray, X_b: np.ndarray, device, rng=None, null_draws: int = 20):
+    """Biased MMD^2 between `model.features` of every trial in `X_a` and in `X_b`, in evaluation mode
+    and without gradients; the model's training mode and the torch generator are left as they were.
+
+    With `rng`, also returns the mean MMD^2 over `null_draws` random re-partitions of the pooled
+    features into sets of the same two sizes: the value expected when both sets share one distribution."""
+    was_training = model.training
+    model.eval()
+    with torch.no_grad():
+        a, b = model.features(torch.from_numpy(X_a).to(device)), model.features(torch.from_numpy(X_b).to(device))
+        value = float(mmd_rbf(a, b))
+        if rng is not None:
+            pooled = torch.cat([a, b])
+            orders = [torch.from_numpy(rng.permutation(len(pooled))).to(device) for _ in range(null_draws)]
+            null = float(np.mean([float(mmd_rbf(pooled[order[: len(a)]], pooled[order[len(a):]])) for order in orders]))
+    model.train(was_training)
+    return value if rng is None else (value, null)

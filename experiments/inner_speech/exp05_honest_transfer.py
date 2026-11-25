@@ -22,7 +22,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from experiments.inner_speech.band import bandpass
 from experiments.inner_speech.classical import CLASSICAL
-from experiments.inner_speech.honest_transfer import ARMS, DEFAULT_CONFIG, NETWORK_ONLY, run_subject_arms, summarize
+from experiments.inner_speech.honest_transfer import (
+    ARMS, BASE_ARMS, DEFAULT_CONFIG, MMD_WEIGHT, NETWORK_ONLY, run_subject_arms, summarize,
+)
 from src.data.inner_speech_loader import InnerSpeechDataset
 from src.utils.run_config import ensure_same_run_config
 
@@ -45,6 +47,13 @@ def load_conditions(root: str, subject: str, window: str, band: tuple[float, flo
     data["sessions"] = {name: sessions[conditions == name] for name in ("pronounced", "inner_speech")}
     data["ch_names"] = dataset.ch_names
     return data
+
+
+def run_settings(band, train_fractions, mmd_weight: float) -> dict:
+    """Settings that must not change within one output directory; the MMD weight is recorded only when
+    it differs from the default, so directories made before it could be set stay resumable."""
+    settings = dict(band=band, train_fractions=train_fractions, training=DEFAULT_CONFIG, windows=WINDOWS)
+    return settings if mmd_weight == MMD_WEIGHT else dict(settings, mmd_weight=mmd_weight)
 
 
 def append_rows(out: Path, frame: pd.DataFrame) -> None:
@@ -76,6 +85,7 @@ def run_subject(args, subject: str) -> None:
                 *data["pronounced"], *data["inner_speech"],
                 model_name=model, seed=seed, config=DEFAULT_CONFIG, device=args.device,
                 train_fractions=tuple(args.train_fractions), arms=missing,
+                mmd_weight=args.mmd_weight, log_discrepancy=args.log_discrepancy,
             )
             frame = pd.DataFrame([dict(subject=subject, window=window, model=model, seed=seed, **row) for row in rows])
             append_rows(out, frame)
@@ -91,10 +101,13 @@ def main():
     parser.add_argument("--windows", nargs="+", default=list(WINDOWS), choices=list(WINDOWS))
     parser.add_argument("--models", nargs="+", default=list(MODELS), choices=list(MODELS) + list(CLASSICAL))
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
-    parser.add_argument("--arms", nargs="+", default=list(ARMS), choices=list(ARMS))
+    parser.add_argument("--arms", nargs="+", default=list(BASE_ARMS), choices=list(ARMS))
     parser.add_argument("--train-fractions", nargs="+", type=float, default=[0.25, 0.5, 1.0])
     parser.add_argument("--band", nargs=2, type=float, metavar=("LOW", "HIGH"),
                         help="zero-phase band-pass in Hz applied to every trial before z-scoring")
+    parser.add_argument("--mmd-weight", type=float, default=MMD_WEIGHT, help="weight of the MMD penalty of the mmd arms")
+    parser.add_argument("--log-discrepancy", action="store_true",
+                        help="record the MMD^2 between pronounced and inner-speech features for transfer and the mmd arms")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--summarize", action="store_true")
@@ -110,10 +123,7 @@ def main():
         print(summary.to_string(index=False, float_format=lambda value: f"{value:.3f}"))
         return
 
-    ensure_same_run_config(
-        out_dir, dict(band=args.band, train_fractions=args.train_fractions, training=DEFAULT_CONFIG, windows=WINDOWS),
-        extensible=("windows",),
-    )
+    ensure_same_run_config(out_dir, run_settings(args.band, args.train_fractions, args.mmd_weight), extensible=("windows",))
     torch.set_num_threads(args.threads)
     for subject in args.subjects:
         run_subject(args, subject)

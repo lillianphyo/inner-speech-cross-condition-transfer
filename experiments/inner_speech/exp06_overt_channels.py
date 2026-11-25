@@ -3,8 +3,11 @@
 Action window only. One CSV per subject under --out-dir, resumable per (model, seed, condition).
 
     python experiments/inner_speech/exp06_overt_channels.py --subjects sub-01 sub-02
+    python experiments/inner_speech/exp06_overt_channels.py --n-random 20 --channel-seed 1 --conditions random_ --arms source_only --out-dir runs/revision_r1/overt_channels_random
     python experiments/inner_speech/exp06_overt_channels.py --summarize
 """
+from __future__ import annotations
+
 import argparse
 import sys
 from pathlib import Path
@@ -28,6 +31,13 @@ RUN_KEYS = ["model", "seed", "condition"]
 SUMMARY_KEYS = ("condition", "n_channels", "model", "arm")
 
 
+def filter_conditions(conditions: dict[str, list[str]], prefixes: list[str] | None) -> dict[str, list[str]]:
+    """The conditions whose name starts with one of `prefixes`; all of them when `prefixes` is None."""
+    if prefixes is None:
+        return conditions
+    return {name: members for name, members in conditions.items() if name.startswith(tuple(prefixes))}
+
+
 def run_subject(args, subject: str) -> None:
     out = Path(args.out_dir) / f"{subject}.csv"
     done = set()
@@ -35,7 +45,9 @@ def run_subject(args, subject: str) -> None:
         done = set(map(tuple, pd.read_csv(out)[RUN_KEYS].drop_duplicates().itertuples(index=False)))
 
     data = load_conditions(args.data_root, subject, WINDOW)
-    conditions = channel_conditions(data["ch_names"], args.n_random, np.random.default_rng(args.channel_seed))
+    conditions = filter_conditions(
+        channel_conditions(data["ch_names"], args.n_random, np.random.default_rng(args.channel_seed)), args.conditions,
+    )
     for model in args.models:
         for seed in args.seeds:
             for name, members in conditions.items():
@@ -45,7 +57,7 @@ def run_subject(args, subject: str) -> None:
                 (X_pron, y_pron), (X_inner, y_inner) = data["pronounced"], data["inner_speech"]
                 rows = run_subject_arms(
                     X_pron[:, picks], y_pron, X_inner[:, picks], y_inner,
-                    model_name=model, seed=seed, config=DEFAULT_CONFIG, device=args.device, arms=ARMS,
+                    model_name=model, seed=seed, config=DEFAULT_CONFIG, device=args.device, arms=tuple(args.arms),
                 )
                 frame = pd.DataFrame([
                     dict(subject=subject, window=WINDOW, model=model, seed=seed, condition=name,
@@ -66,6 +78,8 @@ def main():
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--n-random", type=int, default=3)
     parser.add_argument("--channel-seed", type=int, default=0)
+    parser.add_argument("--arms", nargs="+", default=list(ARMS), choices=list(ARMS))
+    parser.add_argument("--conditions", nargs="+", help="run only the conditions whose name starts with one of these")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--summarize", action="store_true")

@@ -72,7 +72,7 @@ class InnerSpeechDataset(Dataset):
 
     Example:
         >>> dataset = InnerSpeechDataset(
-        ...     data_root="/Volumes/BIWIN/datasets/ds003626",
+        ...     data_root="data/ds003626",
         ...     condition="inner_speech",
         ...     tmin=0.5, tmax=3.0,
         ... )

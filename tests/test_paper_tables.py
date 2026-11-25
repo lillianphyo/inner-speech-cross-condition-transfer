@@ -139,7 +139,7 @@ def test_committed_tables_regenerate_from_runs(tmp_path):
     main(["--runs", str(ROOT / "runs"), "--out-dir", str(tmp_path)])
     names = ("supp_within.tex", "effect_rows.tex", "channel_rows.tex", "schedule_rows.tex", "schedule_effect_rows.tex",
              "reciprocal_rows.tex", "control_rows.tex", "mmd_rows.tex", "schedule_tests.txt", "mmd_tests.txt",
-             "permutation_rows.tex", "permutation_heldout.txt")
+             "permutation_rows.tex", "permutation_heldout.txt", "shuffled_reference.txt")
     for name in names:
         assert (tmp_path / name).read_text() == (ROOT / "tables" / name).read_text()
 

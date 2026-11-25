@@ -1,6 +1,7 @@
 addpath(fileparts(mfilename('fullpath')));
 S = sensors_style();
 C = read_runs(fullfile(S.runs, 'overt_channels'));
+R = read_runs(fullfile(S.runs, 'revision_r1', 'overt_channels_random'));
 B = read_runs(fullfile(S.runs, 'honest_transfer'));
 N = read_runs(fullfile(S.runs, 'honest_transfer_8_30'));
 G = read_runs(fullfile(S.runs, 'honest_transfer_30_100'));
@@ -10,40 +11,66 @@ f = new_fig(fig_w, fig_h);
 bottom = 2.0; top = 1.6; ax_h = fig_h - bottom - top;
 ymax = 0.75;
 
-conditions = {'all', 'peripheral', 'left_sensorimotor', 'right_sensorimotor', 'random_9', 'left_primary_strip', 'right_primary_strip', 'random_3'};
-cond_labels = {'all (128)', 'peripheral (16)', 'left sensorimotor (9)', 'right sensorimotor (9)', 'random 9 (3 draws)', 'left primary strip (3)', 'right primary strip (3)', 'random 3 (3 draws)'};
-
-function [m, draws] = cond_means(T, cond, arm)
-  if any(strcmp(cond, {'random_9', 'random_3'}))
-    mask = pick(T, 'arm', arm) & strncmp(T.condition, [cond '_'], numel(cond) + 1);
-  else
-    mask = pick(T, 'condition', cond, 'arm', arm);
-  end
-  draws = numel(unique(T.condition(mask)));
-  m = subj_means(T, mask);
+function m = overt_means(T, cond)
+  m = subj_means(T, pick(T, 'condition', cond, 'arm', 'source_only'));
+  if numel(m) ~= 10, error('overt_means: %s has %d subjects', cond, numel(m)); end
 end
 
-ax1 = axes('position', [1.2 / fig_w, bottom / fig_h, 7.4 / fig_w, ax_h / fig_h]);
+function mark_ci(ax, x, m, marker, col, face)
+  errbar(ax, x, mean(m), ci95(m), 0.035);
+  plot(ax, x, mean(m), marker, 'markersize', 5.5, 'markeredgecolor', col, 'markerfacecolor', face, 'linewidth', 0.9);
+end
+
+n_draws = 20;
+groups = struct('size', {3, 9}, 'left', {'left_primary_strip', 'left_sensorimotor'}, 'right', {'right_primary_strip', 'right_sensorimotor'}, 'label', {sprintf('3 electrodes\n(primary strip)'), sprintf('9 electrodes\n(sensorimotor)')});
+refs = struct('cond', {'peripheral', 'all'}, 'x', {2.95, 3.4}, 'label', {sprintf('16\nperipheral'), sprintf('all\n128')});
+rand_col = [0.62 0.62 0.62];
+ya = [0.2 0.48];
+
+ax1 = axes('position', [1.2 / fig_w, bottom / fig_h, 7.2 / fig_w, ax_h / fig_h]);
 hold(ax1, 'on');
-nc = numel(conditions);
-set(ax1, 'xlim', [0.4 nc + 0.6], 'ylim', [0 ymax], 'xtick', [], 'ytick', 0:0.1:0.7);
-slope = hatch_slope(ax1);
-printf('%-22s overt(recomputed)      inner(recomputed)\n', 'condition');
-for ci = 1:nc
-  [mo, d] = cond_means(C, conditions{ci}, 'source_only');
-  mi_ = cond_means(C, conditions{ci}, 'target_only');
-  printf('%-22s %.4f [%.3f,%.3f]  %.4f [%.3f,%.3f]  draws=%d\n', conditions{ci}, mean(mo), mean(mo) - ci95(mo), mean(mo) + ci95(mo), mean(mi_), mean(mi_) - ci95(mi_), mean(mi_) + ci95(mi_), d);
-  draw_bar(ax1, ci - 0.38, ci - 0.02, mean(mo), S.overt, false, slope);
-  draw_bar(ax1, ci + 0.02, ci + 0.38, mean(mi_), S.inner, false, slope);
-  subj_dots(ax1, ci - 0.2, mo, 0.1, S.dot);
-  subj_dots(ax1, ci + 0.2, mi_, 0.1, S.dot);
-  errbar(ax1, ci - 0.2, mean(mo), ci95(mo), 0.06);
-  errbar(ax1, ci + 0.2, mean(mi_), ci95(mi_), 0.06);
-  text(ax1, ci, -0.015, cond_labels{ci}, 'rotation', 30, 'horizontalalignment', 'right', 'verticalalignment', 'top', 'fontsize', 8);
+set(ax1, 'xlim', [0.45 3.7], 'ylim', ya, 'xtick', [], 'ytick', 0.2:0.05:0.45, 'yticklabel', arrayfun(@(v) sprintf('%.2f', v), 0.2:0.05:0.45, 'uniformoutput', false));
+label_y = ya(1) - 0.012;
+printf('%-22s overt-only (recomputed)\n', 'condition');
+for gi = 1:numel(groups)
+  draws = zeros(n_draws, 1);
+  for di = 1:n_draws
+    draws(di) = mean(overt_means(R, sprintf('random_%d_%d', groups(gi).size, di - 1)));
+  end
+  ml = overt_means(R, groups(gi).left);
+  mr = overt_means(R, groups(gi).right);
+  if max(abs(ml - overt_means(C, groups(gi).left))) > 1e-12 || max(abs(mr - overt_means(C, groups(gi).right))) > 1e-12
+    error('anatomical sets differ between the two runs');
+  end
+  printf('random_%d (%d draws)    mean %.4f, range %.4f-%.4f\n', groups(gi).size, n_draws, mean(draws), min(draws), max(draws));
+  printf('%-22s %.4f [%.3f,%.3f]  above %d/%d draws\n', groups(gi).left, mean(ml), mean(ml) - ci95(ml), mean(ml) + ci95(ml), sum(mean(ml) > draws), n_draws);
+  printf('%-22s %.4f [%.3f,%.3f]  above %d/%d draws\n', groups(gi).right, mean(mr), mean(mr) - ci95(mr), mean(mr) + ci95(mr), sum(mean(mr) > draws), n_draws);
+  line(ax1, [gi - 0.42, gi + 0.42], [mean(draws) mean(draws)], 'color', rand_col, 'linewidth', 1.4);
+  subj_dots(ax1, gi - 0.22, draws, 0.14, rand_col, 3);
+  mark_ci(ax1, gi + 0.12, ml, 'o', S.overt, S.overt);
+  mark_ci(ax1, gi + 0.32, mr, 's', S.vermilion, S.vermilion);
+  text(ax1, gi, label_y, groups(gi).label, 'horizontalalignment', 'center', 'verticalalignment', 'top', 'fontsize', 8);
+end
+line(ax1, [2.62 2.62], ya, 'color', [0.75 0.75 0.75], 'linewidth', 0.5);
+for ri = 1:numel(refs)
+  m = overt_means(C, refs(ri).cond);
+  printf('%-22s %.4f [%.3f,%.3f]\n', refs(ri).cond, mean(m), mean(m) - ci95(m), mean(m) + ci95(m));
+  mark_ci(ax1, refs(ri).x, m, 'd', [0.2 0.2 0.2], [1 1 1]);
+  text(ax1, refs(ri).x, label_y, refs(ri).label, 'horizontalalignment', 'center', 'verticalalignment', 'top', 'fontsize', 8);
 end
 chance_line(ax1, false);
-ylabel(ax1, 'Accuracy');
-panel_label(ax1, 'a', 'EEGNet, channel subsets');
+key = {'o', rand_col, rand_col, 3, sprintf('random draw (%d per size)', n_draws); '', rand_col, rand_col, 0, 'mean of the random draws'; 'o', S.overt, S.overt, 5.5, 'left-hemisphere set'; 's', S.vermilion, S.vermilion, 5.5, 'right-hemisphere set'; 'd', [0.2 0.2 0.2], [1 1 1], 5.5, 'reference set'};
+for k = 1:size(key, 1)
+  yk = ya(2) - 0.011 - (k - 1) * 0.0185;
+  if isempty(key{k, 1})
+    line(ax1, [0.53 0.67], [yk yk], 'color', rand_col, 'linewidth', 1.4);
+  else
+    plot(ax1, 0.6, yk, key{k, 1}, 'markersize', key{k, 4}, 'markeredgecolor', key{k, 2}, 'markerfacecolor', key{k, 3}, 'linewidth', 0.9);
+  end
+  text(ax1, 0.72, yk, key{k, 5}, 'verticalalignment', 'middle', 'fontsize', 7);
+end
+ylabel(ax1, 'Overt-only accuracy');
+panel_label(ax1, 'a', 'EEGNet, overt-only, sets of equal size');
 
 models = {'EEGNet', 'ShallowConvNet', 'CSP+LDA', 'Riemannian'};
 arms = {'source_only', 'target_only', 'transfer'};
@@ -58,7 +85,7 @@ end
 
 ax2 = axes('position', [9.6 / fig_w, bottom / fig_h, 9.6 / fig_w, ax_h / fig_h]);
 hold(ax2, 'on');
-set(ax2, 'xlim', [0.4 4.6], 'ylim', [0 ymax], 'xtick', [], 'ytick', 0:0.1:0.7, 'yticklabel', []);
+set(ax2, 'xlim', [0.4 4.6], 'ylim', [0 ymax], 'xtick', [], 'ytick', 0:0.1:0.7);
 slope = hatch_slope(ax2);
 bw = 0.08;
 shuf_col = [0.45 0.45 0.45];
@@ -123,6 +150,6 @@ text(ov, x + sw + 0.12, y2 + sh / 2, 'hatched: 30-100 Hz', 'verticalalignment', 
 x = 11.0;
 line(ov, [x x + sw], [y2 + sh / 2, y2 + sh / 2], 'color', shuf_col, 'linewidth', 1.4);
 text(ov, x + sw + 0.12, y2 + sh / 2, 'shuffled-label control of the same arm', 'verticalalignment', 'middle', 'fontsize', 8);
-text(ov, fig_w - 0.3, 0.12, 'action window; bars: mean, whiskers: 95% t-CI over n = 10 subjects; dashed: chance = 0.25', 'horizontalalignment', 'right', 'verticalalignment', 'bottom', 'fontsize', 7, 'color', [0.3 0.3 0.3]);
+text(ov, fig_w - 0.3, 0.12, 'action window; bars/markers: mean, whiskers: 95% t-CI over n = 10 subjects; dashed: chance = 0.25', 'horizontalalignment', 'right', 'verticalalignment', 'bottom', 'fontsize', 7, 'color', [0.3 0.3 0.3]);
 
 save_fig(f, S.here, 'fig4_channels_band');

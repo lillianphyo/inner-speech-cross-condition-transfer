@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from experiments.inner_speech.classical import CLASSICAL
 from experiments.inner_speech.exp05_honest_transfer import MODELS, WINDOWS, append_rows, load_conditions
-from experiments.inner_speech.honest_transfer import ARMS, DEFAULT_CONFIG, run_subject_arms, summarize
+from experiments.inner_speech.honest_transfer import ARMS, BASE_ARMS, DEFAULT_CONFIG, run_subject_arms, summarize
 from src.data.inner_speech_loader import InnerSpeechDataset
 from src.utils.run_config import ensure_same_run_config
 
@@ -68,7 +68,7 @@ def main():
     parser.add_argument("--windows", nargs="+", default=["action"], choices=list(WINDOWS))
     parser.add_argument("--models", nargs="+", default=list(MODELS), choices=list(MODELS) + list(CLASSICAL))
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
-    parser.add_argument("--arms", nargs="+", default=list(ARMS), choices=list(ARMS))
+    parser.add_argument("--arms", nargs="+", default=list(BASE_ARMS), choices=list(ARMS))
     parser.add_argument("--train-fractions", nargs="+", type=float, default=[1.0])
     parser.add_argument("--band", nargs=2, type=float, metavar=("LOW", "HIGH"))
     parser.add_argument("--device", default="cpu")

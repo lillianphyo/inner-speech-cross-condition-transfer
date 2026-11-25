@@ -19,7 +19,7 @@ from torch.utils.data import DataLoader, TensorDataset
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from experiments.inner_speech.classical import CLASSICAL, classical_fit_and_score
-from experiments.inner_speech.mmd import mmd_regularizer
+from experiments.inner_speech.mmd import feature_mmd, mmd_regularizer
 from experiments.inner_speech.exp02_cross_dataset import evaluate_model, get_model, train_model
 from src.data.leakage import assert_disjoint
 from src.data.splits import split_indices
@@ -28,11 +28,17 @@ from src.data.transforms import shuffle_labels, standardize
 N_CLASSES = 4
 CHANCE = 1.0 / N_CLASSES
 DEFAULT_CONFIG = dict(batch_size=32, num_epochs=100, learning_rate=1e-3, weight_decay=1e-4, patience=15)
-ARMS = (
+BASE_ARMS = (
     "target_only", "reciprocal", "transfer", "combined", "shuffle_target", "shuffle_transfer",
     "source_only", "shuffle_source", "mmd", "finetune", "shuffle_finetune",
 )
-NETWORK_ONLY = ("mmd", "finetune", "shuffle_finetune")
+ARMS = BASE_ARMS + (
+    "finetune_lowlr", "shuffle_finetune_lowlr", "finetune_frozen", "shuffle_finetune_frozen",
+    "shuffle_mmd", "shuffle_combined", "reciprocal_heldout",
+)
+FINETUNE_SCHEDULES = {"": {}, "_lowlr": dict(learning_rate=1e-4), "_frozen": dict(frozen=True)}
+FINETUNE_ARMS = tuple(kind + suffix for suffix in FINETUNE_SCHEDULES for kind in ("finetune", "shuffle_finetune"))
+NETWORK_ONLY = ("mmd", "shuffle_mmd", *FINETUNE_ARMS)
 MMD_WEIGHT = 0.1
 
 
@@ -41,44 +47,86 @@ def _loader(X: np.ndarray, y: np.ndarray, batch_size: int, shuffle: bool) -> Dat
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle)
 
 
-def fit(build_model, train, val, others, *, config, device, seed, regularizer=None, adapt_to=None):
+def freeze_features(model):
+    """Leave only the linear head `fc` trainable and keep every other layer in evaluation mode, so
+    that batch-norm running statistics and dropout of the feature layers stay fixed during training."""
+    for name, parameter in model.named_parameters():
+        parameter.requires_grad = name.startswith("fc.")
+
+    def train(mode: bool = True):
+        torch.nn.Module.train(model, False)
+        model.fc.train(mode)
+        return model
+
+    model.train = train
+    return model
+
+
+def discrepancy(model, X_train, X_val, probe, *, device, seed) -> dict[str, float]:
+    """MMD^2 between the features of the training condition and of the unlabelled `probe` condition
+    (`probe` = its training and validation trials), on the training sets and on the validation sets,
+    each with the value expected when the two sets share one distribution (`_null`)."""
+    rng = np.random.default_rng([seed, 5])
+    logged = {}
+    for name, X_a, X_b in (("train", X_train, probe[0]), ("heldout", X_val, probe[1])):
+        logged[f"mmd2_{name}"], logged[f"mmd2_{name}_null"] = feature_mmd(model, X_a, X_b, device, rng)
+    return logged
+
+
+def fit(build_model, train, val, others, *, config, device, seed, regularizer=None, adapt_to=None,
+        mmd_weight=MMD_WEIGHT, probe=None):
     """Train `build_model(n_channels, n_times)` on z-scored `train`, select on `val`.
 
     `regularizer(model)` is added to every training loss; `adapt_to` (unlabelled trials) adds an
-    MMD penalty between its features and the training features. Returns the model, the z-scored
-    training array and the arrays in `others` on the same scale.
+    MMD penalty of weight `mmd_weight` between its features and the training features. `probe`
+    (training and validation trials of an unlabelled condition) records `discrepancy` before
+    training and for the selected model. Returns the model, the z-scored training array, the arrays
+    in `others` on the same scale and the recorded discrepancies.
     """
     torch.manual_seed(seed)
-    X_train, X_val, *X_others = standardize(train[0], val[0], *others, *([adapt_to] if adapt_to is not None else []))
+    X_train, X_val, *X_others = standardize(
+        train[0], val[0], *others, *([adapt_to] if adapt_to is not None else []), *(probe or ()),
+    )
+    X_probe = [X_others.pop() for _ in (probe or ())][::-1]
     if adapt_to is not None:
         mmd = mmd_regularizer(
-            X_train, X_others.pop(), weight=MMD_WEIGHT, batch_size=config["batch_size"], device=device,
+            X_train, X_others.pop(), weight=mmd_weight, batch_size=config["batch_size"], device=device,
             rng=np.random.default_rng(seed),
         )
         base = regularizer
         regularizer = mmd if base is None else (lambda model: base(model) + mmd(model))
+    model = build_model(X_train.shape[1], X_train.shape[2]).to(torch.device(device))
+    measure = dict(device=device, seed=seed)
+    logged = {f"{name}_start": value for name, value in discrepancy(model, X_train, X_val, X_probe, **measure).items()} if probe else {}
     model = train_model(
-        build_model(X_train.shape[1], X_train.shape[2]),
+        model,
         _loader(X_train, train[1], config["batch_size"], shuffle=True),
         _loader(X_val, val[1], config["batch_size"], shuffle=False),
         torch.device(device), config, None, regularizer,
     )
-    return model, X_train, X_others
+    if probe:
+        logged.update({f"{name}_end": value for name, value in discrepancy(model, X_train, X_val, X_probe, **measure).items()})
+    return model, X_train, X_others, logged
 
 
 def fit_and_score(
     model_name, train, val, tests, *, config, device, seed, n_classes=N_CLASSES, adapt_to=None,
+    mmd_weight=MMD_WEIGHT, probe=None,
 ) -> dict[str, dict]:
-    """Train on `train`, select on `val`, score every set in `tests` (name -> (X, y))."""
+    """Train on `train`, select on `val`, score every set in `tests` (name -> (X, y)).
+
+    For a network, `probe` adds the discrepancies recorded by `fit` to the metrics of every test set."""
     if model_name in CLASSICAL:
         if adapt_to is not None:
-            raise ValueError(f"the mmd arm needs a network, not {model_name}")
+            raise ValueError(f"the mmd arms need a network, not {model_name}")
         return classical_fit_and_score(model_name, train, val, tests, seed=seed)
-    model, _, X_tests = fit(
+    model, _, X_tests, logged = fit(
         lambda n_channels, n_times: get_model(model_name, n_channels, n_times, n_classes),
         train, val, [X for X, _ in tests.values()], config=config, device=device, seed=seed, adapt_to=adapt_to,
+        mmd_weight=mmd_weight, probe=probe,
     )
-    return _score(model, tests, X_tests, config=config, device=device)
+    scores = _score(model, tests, X_tests, config=config, device=device)
+    return {name: dict(metrics, **logged) for name, metrics in scores.items()}
 
 
 def _score(model, tests, X_tests, *, config, device) -> dict[str, dict]:
@@ -92,17 +140,23 @@ def pretrain(model_name, source_train, source_val, *, config, device, seed, n_cl
     """Train a network on the source condition and select it on the source validation set."""
     if model_name in CLASSICAL:
         raise ValueError(f"the finetune arms need a network, not {model_name}")
-    model, _, _ = fit(
+    model, *_ = fit(
         lambda n_channels, n_times: get_model(model_name, n_channels, n_times, n_classes),
         source_train, source_val, [], config=config, device=device, seed=seed,
     )
     return model
 
 
-def finetune_and_score(pretrained, target_train, target_val, tests, *, config, device, seed) -> dict[str, dict]:
-    """Continue training a copy of `pretrained` on `target_train`, select on `target_val`, score `tests`."""
-    model, _, X_tests = fit(
-        lambda n_channels, n_times: copy.deepcopy(pretrained),
+def finetune_and_score(
+    pretrained, target_train, target_val, tests, *, config, device, seed, learning_rate=None, frozen=False,
+) -> dict[str, dict]:
+    """Continue training a copy of `pretrained` on `target_train`, select on `target_val`, score `tests`.
+
+    `learning_rate` replaces the rate of `config` for this stage; `frozen` trains the linear head only."""
+    if learning_rate is not None:
+        config = dict(config, learning_rate=learning_rate)
+    model, _, X_tests, _ = fit(
+        lambda n_channels, n_times: freeze_features(copy.deepcopy(pretrained)) if frozen else copy.deepcopy(pretrained),
         target_train, target_val, [X for X, _ in tests.values()], config=config, device=device, seed=seed,
     )
     return _score(model, tests, X_tests, config=config, device=device)
@@ -122,15 +176,23 @@ def run_subject_arms(
     arms: tuple[str, ...] = ARMS,
     held_out_session: str | None = None,
     sessions: tuple[np.ndarray, np.ndarray] | None = None,
+    mmd_weight: float = MMD_WEIGHT,
+    log_discrepancy: bool = False,
 ) -> list[dict]:
     """Score the requested `arms` for one subject.
 
     `source_only` (pronounced -> held-out pronounced) uses its own 60/20/20 split of the
     pronounced trials, drawn from a separate generator so the other arms' splits never move.
-    `mmd` is `transfer` plus an MMD penalty towards the unlabelled inner-speech training trials.
+    `reciprocal_heldout` scores the inner-trained model on the test fifth of `source_only`.
+    `mmd` is `transfer` plus an MMD penalty of weight `mmd_weight` towards the unlabelled inner-speech
+    training trials; `shuffle_mmd` permutes its pronounced labels and `shuffle_combined` the labels
+    of the combined training set and of the inner validation set.
     `finetune` pretrains on the pronounced training set, then continues training on the same
     inner-speech subsets as `target_only`, selecting on the inner validation set;
-    `shuffle_finetune` pretrains on permuted pronounced labels.
+    `shuffle_finetune` pretrains on permuted pronounced labels. The `_lowlr` arms continue at a
+    learning rate of 1e-4 and the `_frozen` arms train the linear head only, from the same pretrained network.
+    `log_discrepancy` records the MMD^2 between pronounced and inner-speech features for the network
+    `transfer`, `mmd` and `shuffle_mmd` arms.
     With `held_out_session` and `sessions = (sessions_pron, sessions_inner)`, every test set is the
     held-out session of its condition and training/validation come from the other sessions (80/20).
     """
@@ -152,6 +214,13 @@ def run_subject_arms(
     inner_test = {"inner": (X_inner[test_i], y_inner[test_i])}
     pron_train, pron_val = (X_pron[train_p], y_pron[train_p]), (X_pron[val_p], y_pron[val_p])
     fit = dict(config=config, device=device, seed=seed)
+    probe = (inner_train[0], inner_val[0]) if log_discrepancy else None
+
+    def source_split():
+        rng_source = np.random.default_rng([seed, 1])
+        if held_out_session is None:
+            return rng_source, split_indices(y_pron, (0.6, 0.2, 0.2), rng_source)
+        return rng_source, session_split(y_pron, sessions_pron, held_out_session, rng_source)
 
     def shuffled(split):
         return split[0], shuffle_labels(split[1], rng)
@@ -165,15 +234,22 @@ def run_subject_arms(
     for fraction in train_fractions:
         keep, _ = split_indices(inner_train[1], (fraction, 1.0 - fraction), rng)
         subsets[fraction] = (inner_train[0][keep], inner_train[1][keep])
-    if {"target_only", "reciprocal"} & set(arms):
+    if {"target_only", "reciprocal", "reciprocal_heldout"} & set(arms):
+        pronounced_tests = {}
+        if "reciprocal" in arms:
+            pronounced_tests["reciprocal"] = ("pronounced", pron_test)
+        if "reciprocal_heldout" in arms:
+            pronounced_tests["reciprocal_heldout"] = ("pronounced_heldout", source_split()[1][2])
         for fraction, subset in subsets.items():
-            score_pronounced = fraction == 1.0 and "reciprocal" in arms
-            tests = dict(inner_test, pronounced=(X_pron[pron_test], y_pron[pron_test])) if score_pronounced else inner_test
+            extra = pronounced_tests if fraction == 1.0 else {}
+            if not extra and "target_only" not in arms:
+                continue
+            tests = dict(inner_test, **{name: (X_pron[picks], y_pron[picks]) for name, picks in extra.values()})
             scores = fit_and_score(model_name, subset, inner_val, tests, **fit)
             if "target_only" in arms:
                 rows.append(row("target_only", scores["inner"], len(subset[1]), len(test_i), fraction))
-            if score_pronounced:
-                rows.append(row("reciprocal", scores["pronounced"], len(subset[1]), len(pron_test)))
+            for arm, (name, picks) in extra.items():
+                rows.append(row(arm, scores[name], len(subset[1]), len(picks)))
 
     combined = (np.concatenate([pron_train[0], inner_train[0]]), np.concatenate([pron_train[1], inner_train[1]]))
     inner_arms = [
@@ -182,20 +258,30 @@ def run_subject_arms(
         ("shuffle_target", shuffled(inner_train), shuffled(inner_val)),
         ("shuffle_transfer", shuffled(pron_train), shuffled(pron_val)),
     ]
+    rng_combined = np.random.default_rng([seed, 4])
+    inner_arms.append((
+        "shuffle_combined", (combined[0], shuffle_labels(combined[1], rng_combined)),
+        (inner_val[0], shuffle_labels(inner_val[1], rng_combined)),
+    ))
     for arm, train, val in inner_arms:
         if arm in arms:
-            scores = fit_and_score(model_name, train, val, inner_test, **fit)
+            scores = fit_and_score(model_name, train, val, inner_test, probe=probe if arm == "transfer" else None, **fit)
             rows.append(row(arm, scores["inner"], len(train[1]), len(test_i)))
-    if "mmd" in arms:
-        scores = fit_and_score(model_name, pron_train, pron_val, inner_test, adapt_to=inner_train[0], **fit)
-        rows.append(dict(row("mmd", scores["inner"], len(pron_train[1]), len(test_i)), mmd_weight=MMD_WEIGHT))
+    rng_mmd = np.random.default_rng([seed, 3])
+    mmd_arms = [
+        ("mmd", pron_train, pron_val),
+        ("shuffle_mmd", (pron_train[0], shuffle_labels(pron_train[1], rng_mmd)),
+         (pron_val[0], shuffle_labels(pron_val[1], rng_mmd))),
+    ]
+    for arm, train, val in mmd_arms:
+        if arm in arms:
+            scores = fit_and_score(
+                model_name, train, val, inner_test, adapt_to=inner_train[0], mmd_weight=mmd_weight, probe=probe, **fit,
+            )
+            rows.append(dict(row(arm, scores["inner"], len(train[1]), len(test_i)), mmd_weight=mmd_weight))
 
     if {"source_only", "shuffle_source"} & set(arms):
-        rng_source = np.random.default_rng([seed, 1])
-        if held_out_session is None:
-            train_s, val_s, test_s = split_indices(y_pron, (0.6, 0.2, 0.2), rng_source)
-        else:
-            train_s, val_s, test_s = session_split(y_pron, sessions_pron, held_out_session, rng_source)
+        rng_source, (train_s, val_s, test_s) = source_split()
         source_train, source_val = (X_pron[train_s], y_pron[train_s]), (X_pron[val_s], y_pron[val_s])
         source_test = {"pronounced": (X_pron[test_s], y_pron[test_s])}
         for arm, train, val in [
@@ -207,7 +293,7 @@ def run_subject_arms(
                 scores = fit_and_score(model_name, train, val, source_test, **fit)
                 rows.append(row(arm, scores["pronounced"], len(train_s), len(test_s)))
 
-    if {"finetune", "shuffle_finetune"} & set(arms):
+    if set(FINETUNE_ARMS) & set(arms):
         rng_finetune = np.random.default_rng([seed, 2])
         sources = {
             "finetune": (pron_train, pron_val),
@@ -216,13 +302,15 @@ def run_subject_arms(
                 (pron_val[0], shuffle_labels(pron_val[1], rng_finetune)),
             ),
         }
-        for arm, (source_train, source_val) in sources.items():
-            if arm not in arms:
+        for kind, (source_train, source_val) in sources.items():
+            schedules = {kind + suffix: options for suffix, options in FINETUNE_SCHEDULES.items() if kind + suffix in arms}
+            if not schedules:
                 continue
             pretrained = pretrain(model_name, source_train, source_val, **fit)
-            for fraction, subset in subsets.items():
-                scores = finetune_and_score(pretrained, subset, inner_val, inner_test, **fit)
-                rows.append(row(arm, scores["inner"], len(subset[1]), len(test_i), fraction))
+            for arm, options in schedules.items():
+                for fraction, subset in subsets.items():
+                    scores = finetune_and_score(pretrained, subset, inner_val, inner_test, **options, **fit)
+                    rows.append(row(arm, scores["inner"], len(subset[1]), len(test_i), fraction))
     return rows
 
 

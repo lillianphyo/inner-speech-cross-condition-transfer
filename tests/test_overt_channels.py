@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from experiments.inner_speech.exp06_overt_channels import filter_conditions
 from experiments.inner_speech.overt_channels import channel_conditions, nearest_biosemi
 
 BIOSEMI = mne.channels.make_standard_montage("biosemi128")
@@ -51,3 +52,12 @@ def test_channel_conditions_have_the_expected_sizes_and_sides():
     }
     assert len(conditions["random_9_0"]) == 9
     assert all(set(members) <= set(CH_NAMES) for members in conditions.values())
+
+
+def test_condition_filter_keeps_only_the_named_prefixes():
+    conditions = channel_conditions(CH_NAMES, n_random=20, rng=np.random.default_rng(1))
+    kept = filter_conditions(conditions, ["random_"])
+    assert len(kept) == 40 and all(name.startswith("random_") for name in kept)
+    assert {len(members) for members in kept.values()} == {3, 9}
+    assert len({tuple(members) for members in kept.values()}) == 40
+    assert filter_conditions(conditions, None) == conditions

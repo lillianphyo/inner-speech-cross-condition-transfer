@@ -43,7 +43,7 @@ from src.models.deepconvnet import DeepConvNet, ShallowConvNet
 
 # Configuration
 DEFAULT_CONFIG = {
-    'inner_speech_root': '/media/lillian/BIWIN/datasets/ds003626',
+    'inner_speech_root': 'data/ds003626',
     'batch_size': 32,
     'num_epochs': 100,
     'learning_rate': 1e-3,
@@ -356,7 +356,7 @@ def main(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Cross-Dataset Domain Adaptation')
     parser.add_argument('--data-root', type=str,
-                        default='/media/lillian/BIWIN/datasets/ds003626',
+                        default='data/ds003626',
                         help='Path to ds003626 dataset')
 
     args = parser.parse_args()
